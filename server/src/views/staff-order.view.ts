@@ -13,6 +13,9 @@ export function presentStaffOrder(row: StaffOrderRow, items: OrderItemRow[]) {
     orderDate: row.order_date,
     status: row.status,
     total: money(row.total_paisa),
+    estimatedTotal: money(row.estimated_total_paisa ?? row.total_paisa),
+    actualTotal: row.actual_total_paisa === null ? null : money(row.actual_total_paisa),
+    actualCostNote: row.actual_cost_note,
     items: items.map((item) => ({ name: item.item_name_snapshot, quantity: item.quantity })),
     confirmedAt: row.confirmed_at.toISOString(),
   };

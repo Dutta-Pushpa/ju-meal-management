@@ -20,7 +20,15 @@ export interface CreatedOrder {
   location_name: string;
   status: 'CONFIRMED' | 'COLLECTED' | 'DELIVERED' | 'CANCELLED';
   total_paisa: number;
+  estimated_total_paisa: number;
+  actual_total_paisa: number | null;
+  actual_cost_note: string | null;
+  actual_cost_recorded_at: Date | null;
   confirmed_at: Date;
+  cancelled_at: Date | null;
+  cancelled_reason: string | null;
+  cancelled_by: number | null;
+  cancelled_by_name: string | null;
 }
 
 export interface OrderReadRow extends CreatedOrder {
@@ -42,6 +50,31 @@ export interface OrderItemRow {
   quantity: number;
   line_total_paisa: number;
 }
+
+export interface OrderStatusEventRow {
+  id: number;
+  order_item_id: number | null;
+  old_status: string | null;
+  new_status: string;
+  changed_by: number;
+  changed_by_name: string;
+  note: string | null;
+  created_at: Date;
+}
+
+/**
+ * Columns shared by every order read. `total_paisa` is the estimate (the
+ * amount debited at placement); `estimated_total_paisa` is its generated
+ * alias. Cancellation and actual-cost columns are nullable until the
+ * corresponding event happens.
+ */
+const ORDER_COLUMNS = `
+  o.id, to_char(o.order_date, 'YYYY-MM-DD') AS order_date,
+  o.food_location_id, l.name AS location_name, o.status,
+  o.total_paisa, o.estimated_total_paisa,
+  o.actual_total_paisa, o.actual_cost_note, o.actual_cost_recorded_at,
+  o.confirmed_at, o.cancelled_at, o.cancelled_reason, o.cancelled_by,
+  cb.full_name AS cancelled_by_name`;
 
 export async function findByIdempotencyKey(
   db: Queryable,
@@ -188,9 +221,10 @@ export async function insertConfirmedEvent(
 
 export async function findOrder(db: Queryable, orderId: number): Promise<CreatedOrder | undefined> {
   const { rows } = await db.query<CreatedOrder>(
-    `SELECT o.id, to_char(o.order_date, 'YYYY-MM-DD') AS order_date,
-            o.food_location_id, l.name AS location_name, o.status, o.total_paisa, o.confirmed_at
-       FROM orders o JOIN food_locations l ON l.id = o.food_location_id WHERE o.id = $1`,
+    `SELECT ${ORDER_COLUMNS}
+       FROM orders o JOIN food_locations l ON l.id = o.food_location_id
+       LEFT JOIN users cb ON cb.id = o.cancelled_by
+      WHERE o.id = $1`,
     [orderId],
   );
   return rows[0];
@@ -212,9 +246,9 @@ export async function findTeacherOrder(
   teacherId: number,
 ): Promise<OrderReadRow | undefined> {
   const { rows } = await db.query<OrderReadRow>(
-    `SELECT o.id, o.teacher_id, to_char(o.order_date, 'YYYY-MM-DD') AS order_date,
-            o.food_location_id, l.name AS location_name, o.status, o.total_paisa, o.confirmed_at
+    `SELECT o.teacher_id, ${ORDER_COLUMNS}
        FROM orders o JOIN food_locations l ON l.id = o.food_location_id
+       LEFT JOIN users cb ON cb.id = o.cancelled_by
       WHERE o.id = $1 AND o.teacher_id = $2`,
     [orderId, teacherId],
   );
@@ -252,9 +286,9 @@ export async function listTeacherOrders(
   offset: number,
 ): Promise<OrderReadRow[]> {
   const { rows } = await db.query<OrderReadRow>(
-    `SELECT o.id, o.teacher_id, to_char(o.order_date, 'YYYY-MM-DD') AS order_date,
-            o.food_location_id, l.name AS location_name, o.status, o.total_paisa, o.confirmed_at
+    `SELECT o.teacher_id, ${ORDER_COLUMNS}
        FROM orders o JOIN food_locations l ON l.id = o.food_location_id
+       LEFT JOIN users cb ON cb.id = o.cancelled_by
       WHERE o.teacher_id = $1
         AND ($2::date IS NULL OR o.order_date = $2::date)
         AND ($3::date IS NULL OR o.order_date >= $3::date)
@@ -291,9 +325,9 @@ export async function lockOrderForCancellation(
   orderId: number,
 ): Promise<OrderReadRow | undefined> {
   const { rows } = await db.query<OrderReadRow>(
-    `SELECT o.id, o.teacher_id, to_char(o.order_date, 'YYYY-MM-DD') AS order_date,
-            o.food_location_id, l.name AS location_name, o.status, o.total_paisa, o.confirmed_at
+    `SELECT o.teacher_id, ${ORDER_COLUMNS}
        FROM orders o JOIN food_locations l ON l.id = o.food_location_id
+       LEFT JOIN users cb ON cb.id = o.cancelled_by
       WHERE o.id = $1 FOR UPDATE OF o`,
     [orderId],
   );
@@ -312,11 +346,17 @@ export async function findOrderBudgetPeriod(
   return rows[0]?.budget_period_id;
 }
 
-export async function cancelOrder(db: Queryable, orderId: number): Promise<void> {
+export async function cancelOrder(
+  db: Queryable,
+  orderId: number,
+  input: { reason: string; cancelledBy: number },
+): Promise<void> {
   await db.query(
-    `UPDATE orders SET status = 'CANCELLED', cancelled_at = now()
+    `UPDATE orders
+        SET status = 'CANCELLED', cancelled_at = now(),
+            cancelled_reason = $2, cancelled_by = $3
       WHERE id = $1 AND status = 'CONFIRMED'`,
-    [orderId],
+    [orderId, input.reason, input.cancelledBy],
   );
 }
 
@@ -356,5 +396,47 @@ export async function insertCancelledEvent(
     `INSERT INTO order_status_events (order_id, old_status, new_status, changed_by, note)
      VALUES ($1, 'CONFIRMED', 'CANCELLED', $2, $3)`,
     [orderId, actorId, reason],
+  );
+}
+
+/** Order-level timeline, oldest first, with the actor's display name. */
+export async function findOrderTimeline(
+  db: Queryable,
+  orderId: number,
+): Promise<OrderStatusEventRow[]> {
+  const { rows } = await db.query<OrderStatusEventRow>(
+    `SELECT e.id, e.order_item_id, e.old_status, e.new_status,
+            e.changed_by, u.full_name AS changed_by_name, e.note, e.created_at
+       FROM order_status_events e
+       JOIN users u ON u.id = e.changed_by
+      WHERE e.order_id = $1 AND e.order_item_id IS NULL
+      ORDER BY e.created_at ASC, e.id ASC`,
+    [orderId],
+  );
+  return rows;
+}
+
+/** Total refunded for an order, read from the ledger (source of truth). */
+export async function findOrderRefundPaisa(db: Queryable, orderId: number): Promise<number> {
+  const { rows } = await db.query<{ amount_paisa: number }>(
+    `SELECT COALESCE(SUM(amount_paisa), 0)::bigint AS amount_paisa
+       FROM budget_ledger
+      WHERE order_id = $1 AND entry_type = 'refund'`,
+    [orderId],
+  );
+  return rows[0]!.amount_paisa;
+}
+
+export async function recordActualCost(
+  db: Queryable,
+  orderId: number,
+  input: { actualTotalPaisa: number; note: string | null; recordedBy: number },
+): Promise<void> {
+  await db.query(
+    `UPDATE orders
+        SET actual_total_paisa = $2, actual_cost_note = $3,
+            actual_cost_recorded_at = now(), actual_cost_recorded_by = $4
+      WHERE id = $1`,
+    [orderId, input.actualTotalPaisa, input.note, input.recordedBy],
   );
 }

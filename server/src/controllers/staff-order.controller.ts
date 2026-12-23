@@ -66,7 +66,12 @@ export function patchStaffOrderStatus(deps: { db: Database; config: AppConfig })
         actorRole: actor.role,
         reason: note,
       });
-      res.status(200).json({ data: presentOrder(result.order, result.items) });
+      res.status(200).json({
+        data: presentOrder(result.order, result.items, {
+          refundPaisa: result.refundPaisa,
+          timeline: result.timeline,
+        }),
+      });
       return;
     }
 
@@ -74,15 +79,23 @@ export function patchStaffOrderStatus(deps: { db: Database; config: AppConfig })
     if (status === 'CONFIRMED') {
       throw unprocessable('INVALID_STATUS_TRANSITION', 'Orders cannot be moved back to confirmed.');
     }
+    const actualCost = readActualCost(body);
     const result = await changeOrderStatus(deps.db, {
       orderId,
       status,
       actorId: actor.id,
       note,
+      actualCost,
     });
-    res
-      .status(200)
-      .json({ data: { id: orderId, oldStatus: result.oldStatus, status: result.status } });
+    res.status(200).json({
+      data: {
+        id: orderId,
+        oldStatus: result.oldStatus,
+        status: result.status,
+        estimatedTotalPaisa: result.estimatedTotalPaisa,
+        actualTotalPaisa: result.actualTotalPaisa,
+      },
+    });
   };
 }
 
@@ -163,6 +176,38 @@ function optionalNote(value: unknown): string | null {
     ]);
   }
   return note || null;
+}
+
+/**
+ * Read the optional actual-cost fields from a status-change body.
+ *
+ * Accepts `actualTotalPaisa` (the vendor's real charge, in paisa) and
+ * `actualCostNote`. The note may also be supplied as the generic `note`
+ * when no separate actual-cost note is given; the service decides whether
+ * a note is required based on the estimate.
+ */
+function readActualCost(
+  body: Record<string, unknown>,
+): { actualTotalPaisa: number; note: string | null } | undefined {
+  const hasAmount = body['actualTotalPaisa'] !== undefined;
+  const hasNote = body['actualCostNote'] !== undefined;
+  if (!hasAmount && !hasNote) return undefined;
+  if (!hasAmount) {
+    throw badRequest('actualTotalPaisa is required when actualCostNote is supplied.');
+  }
+  const actualTotalPaisa = requireInt(body['actualTotalPaisa'], 'actualTotalPaisa', {
+    min: 0,
+    max: Number.MAX_SAFE_INTEGER,
+  });
+  let note: string | null = null;
+  if (hasNote) {
+    if (body['actualCostNote'] !== null) {
+      note = requireString(body['actualCostNote'], 'actualCostNote', { maxLength: 500 });
+    }
+  } else if (body['note'] !== undefined) {
+    note = optionalNote(body['note']);
+  }
+  return { actualTotalPaisa, note };
 }
 
 function requirePermission(

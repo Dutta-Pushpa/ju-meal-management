@@ -248,19 +248,19 @@ INSERT INTO budget_ledger (teacher_id, budget_period_id, entry_type, amount_pais
 -- when the demo is run. Prices in order_items are snapshots taken from the
 -- menu prices above at the stated quantities.
 -- ---------------------------------------------------------------------------
-INSERT INTO orders (id, teacher_id, food_location_id, order_date, status, total_paisa, confirmed_at, created_at, cancelled_at) VALUES
+INSERT INTO orders (id, teacher_id, food_location_id, order_date, status, total_paisa, confirmed_at, created_at, cancelled_at, cancelled_reason, cancelled_by) VALUES
   -- 2026-10-14, all confirmed
-  (1, 3, 1, '2026-10-14', 'CONFIRMED', 11500, '2026-10-14T05:10:00Z', '2026-10-14T05:10:00Z', NULL),
-  (2, 4, 2, '2026-10-14', 'CONFIRMED', 4000, '2026-10-14T05:25:00Z', '2026-10-14T05:25:00Z', NULL),
-  (3, 5, 4, '2026-10-14', 'CONFIRMED', 10000, '2026-10-14T06:02:00Z', '2026-10-14T06:02:00Z', NULL),
+  (1, 3, 1, '2026-10-14', 'CONFIRMED', 11500, '2026-10-14T05:10:00Z', '2026-10-14T05:10:00Z', NULL, NULL, NULL),
+  (2, 4, 2, '2026-10-14', 'CONFIRMED', 4000, '2026-10-14T05:25:00Z', '2026-10-14T05:25:00Z', NULL, NULL, NULL),
+  (3, 5, 4, '2026-10-14', 'CONFIRMED', 10000, '2026-10-14T06:02:00Z', '2026-10-14T06:02:00Z', NULL, NULL, NULL),
   -- 2026-10-15, progressed through collection
-  (4, 3, 1, '2026-10-15', 'DELIVERED', 5000, '2026-10-15T05:05:00Z', '2026-10-15T05:05:00Z', NULL),
-  (5, 6, 1, '2026-10-15', 'DELIVERED', 10000, '2026-10-15T05:30:00Z', '2026-10-15T05:30:00Z', NULL),
-  (6, 7, 3, '2026-10-15', 'COLLECTED', 7000, '2026-10-15T06:12:00Z', '2026-10-15T06:12:00Z', NULL),
+  (4, 3, 1, '2026-10-15', 'DELIVERED', 5000, '2026-10-15T05:05:00Z', '2026-10-15T05:05:00Z', NULL, NULL, NULL),
+  (5, 6, 1, '2026-10-15', 'DELIVERED', 10000, '2026-10-15T05:30:00Z', '2026-10-15T05:30:00Z', NULL, NULL, NULL),
+  (6, 7, 3, '2026-10-15', 'COLLECTED', 7000, '2026-10-15T06:12:00Z', '2026-10-15T06:12:00Z', NULL, NULL, NULL),
   -- A cancelled order, so the refund path is represented in demo data.
   -- cancelled_at is required by the orders_cancelled_fields_check constraint,
   -- which is why a cancelled row must record exactly when it was cancelled.
-  (7, 5, 2, '2026-10-15', 'CANCELLED', 1000, '2026-10-15T05:45:00Z', '2026-10-15T05:45:00Z', '2026-10-15T06:20:00Z');
+  (7, 5, 2, '2026-10-15', 'CANCELLED', 1000, '2026-10-15T05:45:00Z', '2026-10-15T05:45:00Z', '2026-10-15T06:20:00Z', 'Order cancelled by the teacher before the cutoff', 5);
 
 -- Snapshots: name and unit price at the time of ordering. Never joined back to
 -- menu_items for reporting.

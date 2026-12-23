@@ -17,6 +17,9 @@ export interface StaffOrderRow {
   order_date: string;
   status: 'CONFIRMED' | 'COLLECTED' | 'DELIVERED' | 'CANCELLED';
   total_paisa: number;
+  estimated_total_paisa: number;
+  actual_total_paisa: number | null;
+  actual_cost_note: string | null;
   confirmed_at: Date;
 }
 
@@ -26,8 +29,12 @@ export async function lockOrderStatus(db: Queryable, orderId: number) {
     teacher_id: number;
     order_date: string;
     status: StaffOrderRow['status'];
+    total_paisa: number;
+    estimated_total_paisa: number;
+    actual_total_paisa: number | null;
   }>(
-    `SELECT id, teacher_id, to_char(order_date, 'YYYY-MM-DD') AS order_date, status
+    `SELECT id, teacher_id, to_char(order_date, 'YYYY-MM-DD') AS order_date, status,
+            total_paisa, estimated_total_paisa, actual_total_paisa
        FROM orders WHERE id = $1 FOR UPDATE`,
     [orderId],
   );
@@ -115,7 +122,8 @@ export async function listStaffOrders(
     `SELECT o.id, o.teacher_id, u.full_name AS teacher_name,
             o.food_location_id, l.name AS location_name,
             to_char(o.order_date, 'YYYY-MM-DD') AS order_date,
-            o.status, o.total_paisa, o.confirmed_at
+            o.status, o.total_paisa, o.estimated_total_paisa,
+            o.actual_total_paisa, o.actual_cost_note, o.confirmed_at
        FROM orders o
        JOIN users u ON u.id = o.teacher_id
        JOIN food_locations l ON l.id = o.food_location_id
@@ -146,7 +154,8 @@ export async function listAllStaffOrdersForDate(
     `SELECT o.id, o.teacher_id, u.full_name AS teacher_name,
             o.food_location_id, l.name AS location_name,
             to_char(o.order_date, 'YYYY-MM-DD') AS order_date,
-            o.status, o.total_paisa, o.confirmed_at
+            o.status, o.total_paisa, o.estimated_total_paisa,
+            o.actual_total_paisa, o.actual_cost_note, o.confirmed_at
        FROM orders o
        JOIN users u ON u.id = o.teacher_id
        JOIN food_locations l ON l.id = o.food_location_id

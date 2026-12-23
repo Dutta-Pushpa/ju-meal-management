@@ -18,6 +18,9 @@ export type OrderItemStatus = (typeof ORDER_ITEM_STATUSES)[number];
 export const LEDGER_ENTRY_TYPES = ['allocation', 'debit', 'refund', 'adjustment'] as const;
 export type LedgerEntryType = (typeof LEDGER_ENTRY_TYPES)[number];
 
+export const BUDGET_REQUEST_STATUSES = ['PENDING', 'APPROVED', 'REJECTED', 'WITHDRAWN'] as const;
+export type BudgetRequestStatus = (typeof BUDGET_REQUEST_STATUSES)[number];
+
 /**
  * Permissions are independent of role. A STAFF account can be granted collection
  * work without being able to allocate budgets or edit menus.
@@ -28,6 +31,7 @@ export const PERMISSIONS = [
   'budgets:view',
   'budgets:allocate',
   'budgets:adjust',
+  'budgets:decide_requests',
   'orders:cancel',
   'orders:manage_status',
   'users:create',
@@ -59,6 +63,9 @@ export const ERROR_CODES = [
   'BUDGET_INSUFFICIENT',
   'INVALID_STATUS_TRANSITION',
   'CUTOFF_PASSED',
+  'ACTUAL_COST_EXCEEDS_LIMIT',
+  'ACTUAL_COST_NOTE_REQUIRED',
+  'BUDGET_REQUEST_NOT_PENDING',
   'RATE_LIMITED',
   'INTERNAL_ERROR',
 ] as const;
