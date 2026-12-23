@@ -1,14 +1,24 @@
-# Client
+# Teacher portal
 
-Placeholder for the React frontend. The application is built in Phase 10,
-after the API and database are complete and tested.
+The teacher-facing application is built with React, Vite, and TypeScript. It provides a private dashboard, menu browsing and checkout, order history, weekly budget/ledger details, and a support page.
 
-## Planned
+## Run locally
 
-- Vite + React + TypeScript
-- Teacher portal: dashboard, locations, menu, order, order history, budget
-- Staff portal: daily dashboard, grouped collection view, print sheet, reports
-- Admin screens: users, budget allocation, menu and location management
-- JWT held in memory only, never `localStorage`
+Start the API and database using the root setup in `docs/development.md`, then run:
 
-Until then, the API can be exercised with Postman or Newman.
+```bash
+npm run dev:client
+```
+
+Vite serves the app at `http://localhost:5173` and proxies `/api` to `http://localhost:4000`. Set `VITE_API_PROXY_TARGET` to use another API origin, or set `VITE_API_BASE_URL` to call a different API base directly.
+
+Build and check types with:
+
+```bash
+npm run build --workspace client
+npm run typecheck --workspace client
+```
+
+## Security and scope
+
+Access tokens remain in React memory and are never written to `localStorage` or `sessionStorage`. A full page reload therefore requires signing in again. All private reads and writes use the authenticated teacher identity on the server; client-side navigation is only a presentation layer. The current client scope is the teacher portal; staff and administrator screens remain future work.

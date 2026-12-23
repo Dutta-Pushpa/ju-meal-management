@@ -12,14 +12,11 @@ and track collection and delivery.
 > **সংক্ষিপ্ত:** জাহান্গিরনগর বিশ্ববিদ্যালয়ের সিএসই বিভাগের শিক্ষকদের জন্য খাবার
 > অর্ডার ও সংগ্রহ ব্যবস্থাপনার ওয়েব সিস্টেম।
 
-> **Status: under active development.** The API scaffold, the full database
-> schema, the migration runner, the seed data, authentication (register, login,
-> logout, session restore, role and permission guards), and food-location CRUD
-> (list, create, update, soft-deactivate, with permission guards) are in place
-> and tested against a real PostgreSQL instance. The remaining business
-> endpoints (menus, budgets, ordering, staff operations) and the frontend are
-> not implemented yet. The stack and features below describe the intended
-> system.
+> **Status: under active development.** The API, PostgreSQL schema, migrations,
+> authentication, teacher budget/order flows, staff operations, and responsive
+> teacher portal are implemented. Staff and administrator frontends,
+> browser-level end-to-end testing, and production deployment remain future
+> work. See `docs/development.md` for current setup and test coverage.
 
 > ### Data notice
 >

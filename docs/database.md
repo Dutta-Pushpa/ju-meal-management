@@ -42,6 +42,7 @@ erDiagram
         text password_hash
         text role
         text designation "nullable"
+        text department "nullable; self-editable by teacher"
         text permissions "JSON array, empty for TEACHER"
         boolean is_active
         integer token_version
@@ -138,18 +139,19 @@ erDiagram
 
 Every teacher, staff member, and administrator.
 
-| Column                      | Type          | Notes                                                                           |
-| --------------------------- | ------------- | ------------------------------------------------------------------------------- |
-| `id`                        | `bigserial`   | Primary key                                                                     |
-| `full_name`                 | `text`        | Required                                                                        |
-| `email`                     | `text`        | Required, **unique**, stored lower-cased                                        |
-| `password_hash`             | `text`        | bcrypt hash, always with the `$2b$` prefix. Plaintext is never stored or logged |
-| `role`                      | `text`        | `TEACHER`, `STAFF`, or `ADMIN`, enforced by a `CHECK` constraint                |
-| `designation`               | `text`        | Academic or staff designation (e.g. Professor, Lecturer). Nullable              |
-| `permissions`               | `jsonb`       | Array of granted permission strings. Always `[]` for `TEACHER`                  |
-| `is_active`                 | `boolean`     | A deactivated user cannot log in and their tokens stop working                  |
-| `token_version`             | `integer`     | Embedded in every JWT. Incrementing it revokes all of that user's tokens        |
-| `created_at` / `updated_at` | `timestamptz` |                                                                                 |
+| Column                      | Type          | Notes                                                                                          |
+| --------------------------- | ------------- | ---------------------------------------------------------------------------------------------- |
+| `id`                        | `bigserial`   | Primary key                                                                                    |
+| `full_name`                 | `text`        | Required                                                                                       |
+| `email`                     | `text`        | Required, **unique**, stored lower-cased                                                       |
+| `password_hash`             | `text`        | bcrypt hash, always with the `$2b$` prefix. Plaintext is never stored or logged                |
+| `role`                      | `text`        | `TEACHER`, `STAFF`, or `ADMIN`, enforced by a `CHECK` constraint                               |
+| `designation`               | `text`        | Academic or staff designation (e.g. Professor, Lecturer). Nullable                             |
+| `department`                | `text`        | Optional teacher department. Added by migration 0003; teachers can update only their own value |
+| `permissions`               | `jsonb`       | Array of granted permission strings. Always `[]` for `TEACHER`                                 |
+| `is_active`                 | `boolean`     | A deactivated user cannot log in and their tokens stop working                                 |
+| `token_version`             | `integer`     | Embedded in every JWT. Incrementing it revokes all of that user's tokens                       |
+| `created_at` / `updated_at` | `timestamptz` |                                                                                                |
 
 Indexes: unique on `email`, index on `role` for staff listings.
 

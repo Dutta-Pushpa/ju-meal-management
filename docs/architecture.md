@@ -156,7 +156,7 @@ Mitigations in the design:
 
 Migrating to an HTTP-only cookie is documented in
 [policies.md](policies.md#open-questions-for-the-department) as a hardening
-option for once the frontend exists.
+option for the teacher portal.
 
 Other controls: parameterised SQL everywhere; strict validation of every
 body, query, and path parameter; login rate limiting; and an error envelope that

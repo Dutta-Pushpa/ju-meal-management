@@ -6,6 +6,7 @@ import { createLocationRouter } from './location.routes.js';
 import { createMenuAdminRouter } from './menu-admin.routes.js';
 import { createBudgetAdminRouter } from './budget-admin.routes.js';
 import { createTeacherBudgetRouter } from './teacher-budget.routes.js';
+import { createTeacherDashboardRouter } from './teacher-dashboard.routes.js';
 import { createOrderRouter } from './order.routes.js';
 import { createStaffOrderRouter } from './staff-order.routes.js';
 import { createStaffReportRouter } from './staff-report.routes.js';
@@ -49,6 +50,10 @@ export function createApiRouter(deps: {
   router.use(
     '/teacher',
     createTeacherBudgetRouter({ db: deps.db, jwtSecret: deps.config.JWT_SECRET }),
+  );
+  router.use(
+    '/teacher',
+    createTeacherDashboardRouter({ db: deps.db, jwtSecret: deps.config.JWT_SECRET }),
   );
   router.use('/orders', createOrderRouter({ db: deps.db, config: deps.config }));
 
