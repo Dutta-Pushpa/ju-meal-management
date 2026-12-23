@@ -192,8 +192,8 @@ export async function createOrderItem(
 ): Promise<void> {
   await db.query(
     `INSERT INTO order_items
-       (order_id, menu_item_id, item_name_snapshot, unit_price_paisa_snapshot, quantity, line_total_paisa, notes)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+       (order_id, menu_item_id, item_name_snapshot, unit_price_paisa_snapshot, quantity, line_total_paisa, notes, customizations)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
     [
       orderId,
       item.id,
