@@ -275,6 +275,44 @@ Withdraws a still-`PENDING` request, moving it to `WITHDRAWN`. Withdrawing a
 request that has already been decided or withdrawn returns
 `422 BUDGET_REQUEST_NOT_PENDING`. Another teacher's request returns `404`.
 
+## Teacher — dashboard and profile
+
+### `GET /api/teacher/dashboard`
+
+**Auth:** `TEACHER` only.
+
+Returns one dashboard snapshot for the authenticated teacher. The teacher ID is
+derived from the live bearer session, never from a query parameter. The response
+includes the caller's profile, the active budget period containing today's
+`Asia/Dhaka` date (or `null` when there is no active period), the caller's
+orders for today, active restaurants and currently available menu items,
+ordering cutoff context, recent ledger transactions, and recent order history.
+Budget amounts are derived from the signed ledger; `spent` is net of refunds.
+`utilizationPercent` is rounded and bounded to 0–100. `isLow` is true when no
+more than 20% of the allocation remains.
+
+The `ordering` object includes the configured cutoff time and timezone,
+`isOpenToday`, and the next non-disabled ordering date within the next 31 days.
+This is advisory UI context; order creation still enforces cutoff, disabled
+dates, budget periods, item availability, and balance in the order service.
+
+### `PATCH /api/teacher/profile`
+
+**Auth:** `TEACHER` only.
+
+Allows the caller to update only their own optional `department` field. Identity
+comes from the authenticated session; extra fields (including a caller-supplied
+`teacherId`) are rejected. Supply a string of at most 200 characters or `null`
+to clear the value.
+
+```json
+{ "department": "Computer Science and Engineering" }
+```
+
+`200` returns the updated teacher profile. The initial value is `null` for
+accounts without department information; the application does not infer or
+invent a department.
+
 ## Locations and menus
 
 ### `GET /api/locations`
