@@ -93,7 +93,12 @@ export async function placeOrder(db: Database, input: PlaceOrderInput) {
 async function loadOrder(db: Parameters<typeof orders.findOrder>[0], id: number) {
   const order = await orders.findOrder(db, id);
   if (!order) throw notFound('Order not found.');
-  return { order, items: await orders.findOrderItems(db, id) };
+  return {
+    order,
+    items: await orders.findOrderItems(db, id),
+    refundPaisa: await orders.findOrderRefundPaisa(db, id),
+    timeline: await orders.findOrderTimeline(db, id),
+  };
 }
 
 export async function getMyOrders(
@@ -127,7 +132,12 @@ export async function getMyOrders(
 export async function getMyOrder(db: Database, orderId: number, teacherId: number) {
   const order = await orders.findTeacherOrder(db, orderId, teacherId);
   if (!order) throw notFound('Order not found.');
-  return { order, items: await orders.findOrderItems(db, orderId) };
+  return {
+    order,
+    items: await orders.findOrderItems(db, orderId),
+    refundPaisa: await orders.findOrderRefundPaisa(db, orderId),
+    timeline: await orders.findOrderTimeline(db, orderId),
+  };
 }
 
 export async function cancelOrder(
@@ -159,7 +169,10 @@ export async function cancelOrder(
     const periodId = await orders.findOrderBudgetPeriod(tx, input.orderId);
     if (periodId === undefined) throw internal('Order debit record is missing.');
     const reason = input.reason ?? 'Cancelled by teacher before cutoff';
-    await orders.cancelOrder(tx, input.orderId);
+    await orders.cancelOrder(tx, input.orderId, {
+      reason,
+      cancelledBy: input.actorId,
+    });
     await orders.insertRefund(tx, {
       teacherId: order.teacher_id,
       periodId,

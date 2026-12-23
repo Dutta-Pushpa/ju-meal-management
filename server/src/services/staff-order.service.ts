@@ -3,6 +3,43 @@ import { withTransaction } from '../db/pool.js';
 import { notFound, unprocessable } from '../utils/errors.js';
 import { writeAudit } from '../models/audit.model.js';
 import * as staffOrders from '../models/staff-order.model.js';
+import * as orders from '../models/order.model.js';
+
+/** Actual cost may exceed the estimate by at most this fraction (20%). */
+export const MAX_ACTUAL_COST_OVER_ESTIMATE_RATIO = 0.2;
+
+export interface ActualCostInput {
+  actualTotalPaisa: number;
+  /** Human explanation; required whenever the actual cost exceeds the estimate. */
+  note: string | null;
+}
+
+/**
+ * Validate an actual cost against the estimate. Pure integer arithmetic:
+ * `actual <= estimate * 1.2` is checked as `actual * 5 <= estimate * 6` so
+ * no floating point ever touches money. Exactly +20% is allowed.
+ */
+export function validateActualCost(estimatedPaisa: number, input: ActualCostInput): void {
+  const { actualTotalPaisa, note } = input;
+  if (!Number.isSafeInteger(actualTotalPaisa) || actualTotalPaisa < 0) {
+    throw unprocessable(
+      'ACTUAL_COST_EXCEEDS_LIMIT',
+      'Actual cost must be a non-negative whole number of paisa.',
+    );
+  }
+  if (actualTotalPaisa * 5 > estimatedPaisa * 6) {
+    throw unprocessable(
+      'ACTUAL_COST_EXCEEDS_LIMIT',
+      'Actual cost exceeds the estimate by more than 20% and cannot be recorded.',
+    );
+  }
+  if (actualTotalPaisa > estimatedPaisa && !note) {
+    throw unprocessable(
+      'ACTUAL_COST_NOTE_REQUIRED',
+      'A note explaining the higher actual cost is required.',
+    );
+  }
+}
 
 export async function getStaffOrders(
   db: Database,
@@ -99,6 +136,7 @@ export async function changeOrderStatus(
     status: 'COLLECTED' | 'DELIVERED';
     actorId: number;
     note: string | null;
+    actualCost?: ActualCostInput | undefined;
   },
 ) {
   return withTransaction(db, async (tx) => {
@@ -113,7 +151,26 @@ export async function changeOrderStatus(
         'The requested order status transition is not allowed.',
       );
     }
+    // Actual cost is a delivery-time fact. Reject it on any other transition
+    // rather than silently dropping it, and validate it against the locked
+    // estimate before anything is written.
+    if (input.actualCost !== undefined && input.status !== 'DELIVERED') {
+      throw unprocessable(
+        'INVALID_STATUS_TRANSITION',
+        'Actual cost can only be recorded when an order is delivered.',
+      );
+    }
+    if (input.actualCost !== undefined) {
+      validateActualCost(order.estimated_total_paisa, input.actualCost);
+    }
     await staffOrders.setOrderStatus(tx, order.id, input.status);
+    if (input.actualCost !== undefined) {
+      await orders.recordActualCost(tx, order.id, {
+        actualTotalPaisa: input.actualCost.actualTotalPaisa,
+        note: input.actualCost.note,
+        recordedBy: input.actorId,
+      });
+    }
     await staffOrders.insertStatusEvent(tx, {
       orderId: order.id,
       oldStatus: order.status,
@@ -126,9 +183,25 @@ export async function changeOrderStatus(
       action: 'order.status.changed',
       entityType: 'order',
       entityId: order.id,
-      metadata: { oldStatus: order.status, newStatus: input.status, note: input.note },
+      metadata: {
+        oldStatus: order.status,
+        newStatus: input.status,
+        note: input.note,
+        ...(input.actualCost !== undefined
+          ? {
+              estimatedTotalPaisa: order.estimated_total_paisa,
+              actualTotalPaisa: input.actualCost.actualTotalPaisa,
+              actualCostNote: input.actualCost.note,
+            }
+          : {}),
+      },
     });
-    return { oldStatus: order.status, status: input.status };
+    return {
+      oldStatus: order.status,
+      status: input.status,
+      estimatedTotalPaisa: order.estimated_total_paisa,
+      actualTotalPaisa: input.actualCost?.actualTotalPaisa ?? order.actual_total_paisa,
+    };
   });
 }
 

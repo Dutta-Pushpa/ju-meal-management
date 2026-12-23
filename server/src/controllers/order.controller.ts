@@ -43,9 +43,12 @@ export function createOrder(deps: { db: Database }) {
       idempotencyKey: requireString(body['idempotencyKey'], 'idempotencyKey', { maxLength: 200 }),
       items,
     });
-    res
-      .status(result.replayed ? 200 : 201)
-      .json({ data: presentOrder(result.order, result.items) });
+    res.status(result.replayed ? 200 : 201).json({
+      data: presentOrder(result.order, result.items, {
+        refundPaisa: result.refundPaisa,
+        timeline: result.timeline,
+      }),
+    });
   };
 }
 
@@ -75,7 +78,12 @@ export function getMyOrderById(db: Database) {
   return async (req: Request, res: Response): Promise<void> => {
     const actor = currentUser(req);
     const result = await getMyOrder(db, readId(req), actor.id);
-    res.status(200).json({ data: presentOrder(result.order, result.items) });
+    res.status(200).json({
+      data: presentOrder(result.order, result.items, {
+        refundPaisa: result.refundPaisa,
+        timeline: result.timeline,
+      }),
+    });
   };
 }
 
@@ -103,7 +111,12 @@ export function cancelOrder(deps: { db: Database }) {
       actorRole: actor.role,
       reason,
     });
-    res.status(200).json({ data: presentOrder(result.order, result.items) });
+    res.status(200).json({
+      data: presentOrder(result.order, result.items, {
+        refundPaisa: result.refundPaisa,
+        timeline: result.timeline,
+      }),
+    });
   };
 }
 

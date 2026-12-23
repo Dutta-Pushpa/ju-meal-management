@@ -130,9 +130,12 @@ async function seedOrder(
   status: 'CONFIRMED' | 'COLLECTED' | 'DELIVERED' | 'CANCELLED' = 'CONFIRMED',
 ): Promise<number> {
   const rows = await query<{ id: number }>(
-    `INSERT INTO orders (teacher_id, food_location_id, order_date, status, total_paisa, cancelled_at)
-     VALUES ($1, $2, (now() AT TIME ZONE $3)::date, $4, 10000,
-             CASE WHEN $4 = 'CANCELLED' THEN now() ELSE NULL END)
+    `INSERT INTO orders (teacher_id, food_location_id, order_date, status, total_paisa,
+                          cancelled_at, cancelled_reason, cancelled_by)
+     VALUES ($1::bigint, $2::bigint, (now() AT TIME ZONE $3::text)::date, $4::text, 10000,
+             CASE WHEN $4::text = 'CANCELLED' THEN now() ELSE NULL END,
+             CASE WHEN $4::text = 'CANCELLED' THEN 'test cancellation' ELSE NULL END,
+             CASE WHEN $4::text = 'CANCELLED' THEN $1::bigint ELSE NULL END)
      RETURNING id`,
     [teacherId, locationId, TZ, status],
   );

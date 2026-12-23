@@ -105,6 +105,9 @@ never included.
 | `BUDGET_INSUFFICIENT`          | 422    | Order total exceeds the available balance                               |
 | `INVALID_STATUS_TRANSITION`    | 422    | The requested status change is not allowed from the current status      |
 | `CUTOFF_PASSED`                | 422    | Modification attempted after the cutoff                                 |
+| `ACTUAL_COST_NOTE_REQUIRED`    | 422    | Actual cost exceeds the estimate but no explanatory note was given      |
+| `ACTUAL_COST_EXCEEDS_LIMIT`    | 422    | Actual cost is more than 20% above the estimate                         |
+| `BUDGET_REQUEST_NOT_PENDING`   | 422    | The budget request has already been decided or withdrawn                |
 | `RATE_LIMITED`                 | 429    | Too many requests                                                       |
 
 Returning `404` rather than `403` for a resource belonging to another teacher
@@ -238,6 +241,39 @@ Paginated ledger entries for the authenticated teacher, newest first. Supports
 `page` (default `1`) and `perPage` (default `20`, maximum `100`). `STAFF` and
 `ADMIN` must supply `teacherId`; teachers cannot override their own identity.
 The response includes `meta.total`, `meta.page`, and `meta.perPage`.
+
+### `POST /api/teacher/budget-requests`
+
+**Auth:** `TEACHER`.
+
+Creates a pending budget request for the authenticated teacher. The body takes
+`budgetPeriodId`, `requestedAmountPaisa` (a positive amount), and a non-empty
+`reason`.
+
+```json
+{ "budgetPeriodId": 12, "requestedAmountPaisa": 5000, "reason": "need extra for lab week" }
+```
+
+Returns `201` with the request in `PENDING` status. Requests are always scoped
+to the caller: a teacher can only create and see their own requests.
+
+### `GET /api/teacher/budget-requests`
+
+**Auth:** `TEACHER`.
+
+The authenticated teacher's own budget requests, newest first. Supports a
+`status` filter (`PENDING`, `APPROVED`, `REJECTED`, `WITHDRAWN`). Each row
+includes the admin's `decisionNote` (and `decidedBy` / `decidedAt`) once the
+request has been decided, so teachers can see why a request was approved or
+rejected.
+
+### `POST /api/teacher/budget-requests/:id/withdraw`
+
+**Auth:** `TEACHER` (owning teacher only).
+
+Withdraws a still-`PENDING` request, moving it to `WITHDRAWN`. Withdrawing a
+request that has already been decided or withdrawn returns
+`422 BUDGET_REQUEST_NOT_PENDING`. Another teacher's request returns `404`.
 
 ## Teacher — dashboard and profile
 
@@ -444,6 +480,23 @@ teacher's orders through this endpoint or through any parameter.
 
 Single order. `404` when the order does not belong to the caller.
 
+Besides the item lines (original price snapshots, never rewritten), the detail
+includes:
+
+- `estimatedTotal` — the server-priced estimate debited at placement (`total`
+  keeps returning the same figure for backwards compatibility).
+- `actualTotal` and `actualCost` — the vendor's real charge recorded by staff
+  at delivery, or `null` until delivery. `actualCost` also carries the recorded
+  `note` and `recordedAt`.
+- `costDifference` — `null` until an actual cost is recorded; otherwise
+  `{ differs, difference, note }`, so when the actual cost differs from the
+  estimate both amounts and the reason are visible.
+- `cancellation` — `null` for live orders; for cancelled orders
+  `{ reason, cancelledBy: { id, fullName }, cancelledAt, refund }`, where
+  `refund` is the amount credited back in the ledger.
+- `timeline` — the order-level status events (old/new status, actor, note,
+  timestamp), oldest first.
+
 ### `POST /api/orders/:id/cancel`
 
 **Auth:** the owning teacher before the cutoff, or staff with the
@@ -531,6 +584,26 @@ creates the refund. Any other combination returns `422 INVALID_STATUS_TRANSITION
 
 Each transition appends an `order_status_events` row and an audit entry.
 
+On the `DELIVERED` transition staff may record the vendor's real charge with
+`actualTotalPaisa` and an optional `actualCostNote` (the generic `note` is used
+as the actual-cost note when no separate one is given):
+
+```json
+{
+  "status": "DELIVERED",
+  "actualTotalPaisa": 1100,
+  "actualCostNote": "vendor charged extra for packaging"
+}
+```
+
+Rules: an actual cost above the estimate requires a note
+(`422 ACTUAL_COST_NOTE_REQUIRED`); an actual cost more than 20% above the
+estimate is rejected outright (`422 ACTUAL_COST_EXCEEDS_LIMIT`); exactly +20%
+is allowed. A lower or equal actual cost needs no note. Recording an actual
+cost on any non-delivery transition returns `422 INVALID_STATUS_TRANSITION`.
+Delivery without an actual cost remains allowed. The estimate and the item
+lines are never modified.
+
 ### `PATCH /api/staff/order-items/:id/status`
 
 **Auth:** `STAFF` or `ADMIN` with `orders:manage_status`.
@@ -598,6 +671,29 @@ period.
 Ledger entries for one teacher and period, newest first. Supports `page`
 (default `1`) and `perPage` (default `20`, maximum `100`). The response includes
 `meta.total`, `meta.page`, and `meta.perPage`.
+
+### `GET /api/staff/budget-requests`
+
+**Auth:** `ADMIN`, or `STAFF` with `budgets:decide_requests`.
+
+The budget-request queue across teachers, newest first. Supports a `status`
+filter (`PENDING`, `APPROVED`, `REJECTED`, `WITHDRAWN`).
+
+### `PATCH /api/staff/budget-requests/:id`
+
+**Auth:** `ADMIN`, or `STAFF` with `budgets:decide_requests`.
+
+Decides a pending request with `decision` (`APPROVED` or `REJECTED`) and a
+required `decisionNote`, which is shown to the teacher on their request list.
+
+```json
+{ "decision": "APPROVED", "decisionNote": "approved for lab week" }
+```
+
+Approval credits the requested amount to the teacher as a positive
+`adjustment` ledger entry in the same transaction, using the decision note as
+the ledger reason. Deciding a request that is no longer pending returns
+`422 BUDGET_REQUEST_NOT_PENDING`.
 
 ### `POST /api/staff/menu-items`
 

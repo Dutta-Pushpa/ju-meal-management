@@ -274,12 +274,17 @@ describe('orders and order_items', () => {
   it('requires cancelled_at exactly when the order is cancelled', async () => {
     await expect(
       inTransaction((c) => c.query(`UPDATE orders SET status = 'CANCELLED' WHERE id = 1`)),
-    ).rejects.toThrow(/orders_cancelled_fields_check/);
+    ).rejects.toThrow(/orders_cancelled_(fields|by|reason)_check/);
 
-    // Supplying it succeeds, proving the constraint is the only obstacle.
+    // Supplying cancelled_at, the reason, and the actor succeeds, proving the
+    // constraints are the only obstacle.
     await expect(
       inTransaction((c) =>
-        c.query(`UPDATE orders SET status = 'CANCELLED', cancelled_at = $1 WHERE id = 1`, [NOW]),
+        c.query(
+          `UPDATE orders SET status = 'CANCELLED', cancelled_at = $1,
+             cancelled_reason = 'schema test', cancelled_by = 3 WHERE id = 1`,
+          [NOW],
+        ),
       ),
     ).resolves.toBeDefined();
   });
