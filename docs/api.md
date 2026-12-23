@@ -109,6 +109,8 @@ never included.
 | `ACTUAL_COST_EXCEEDS_LIMIT`    | 422    | Actual cost is more than 20% above the estimate                         |
 | `BUDGET_REQUEST_NOT_PENDING`   | 422    | The budget request has already been decided or withdrawn                |
 | `RATE_LIMITED`                 | 429    | Too many requests                                                       |
+| `VENDOR_CLOSED`                | 422    | A selected restaurant is not operating for the requested date           |
+| `IDEMPOTENCY_KEY_REUSED`       | 409    | A checkout key was reused for a different cart                          |
 
 Returning `404` rather than `403` for a resource belonging to another teacher
 prevents an authenticated user from probing for the existence of other
@@ -403,6 +405,42 @@ and name. An inactive or missing location returns `404`.
 ```
 
 ## Orders
+
+### `POST /api/orders/checkout`
+
+**Auth:** `TEACHER`.
+
+Creates one atomic teacher checkout from items belonging to any number of
+participating restaurants. The server re-prices every item, validates each
+restaurant's operating day, checks the aggregate budget, and creates one
+vendor-facing order per restaurant. `idempotencyKey` is generated once per
+checkout attempt; retrying it returns the original consolidated result and
+does not create another debit.
+
+```json
+{
+  "orderDate": "2026-10-16",
+  "idempotencyKey": "checkout-attempt-uuid",
+  "items": [
+    { "menuItemId": 10, "quantity": 1, "notes": null, "customizations": { "spice": "mild" } },
+    { "menuItemId": 27, "quantity": 2, "notes": "no onion" }
+  ]
+}
+```
+
+The response contains `checkoutId`, `replayed`, and the complete list of
+separate vendor orders. Each order retains its own restaurant, total, items,
+fulfillment status, and historical price snapshots.
+
+### `PATCH /api/orders/:id`
+
+**Auth:** `TEACHER`, owning order only.
+
+Replaces the item set for a confirmed vendor order before the applicable global
+cutoff. The server revalidates availability and budget, writes a compensating
+ledger entry for the price delta, and records the before/after item snapshots in
+`order_edit_events` plus `audit_logs`. Orders that have passed the cutoff or
+left `CONFIRMED` cannot be edited.
 
 ### `POST /api/orders`
 

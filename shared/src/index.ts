@@ -67,6 +67,8 @@ export const ERROR_CODES = [
   'ACTUAL_COST_NOTE_REQUIRED',
   'BUDGET_REQUEST_NOT_PENDING',
   'RATE_LIMITED',
+  'VENDOR_CLOSED',
+  'IDEMPOTENCY_KEY_REUSED',
   'INTERNAL_ERROR',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];

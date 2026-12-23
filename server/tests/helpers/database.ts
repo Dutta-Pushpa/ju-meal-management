@@ -142,7 +142,7 @@ export async function withClients<T>(
 export async function truncateAll(): Promise<void> {
   await query(`
     TRUNCATE TABLE
-      order_status_events, order_items, budget_requests, budget_ledger, budget_allocations,
+      order_edit_events, checkout_batches, order_status_events, order_items, budget_requests, budget_ledger, budget_allocations,
       orders, menu_items, budget_periods, food_locations, sessions,
       audit_logs, users
     RESTART IDENTITY CASCADE

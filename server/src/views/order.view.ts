@@ -77,6 +77,8 @@ export function presentOrder(
       quantity: item.quantity,
       unitPrice: money(item.unit_price_paisa_snapshot),
       lineTotal: money(item.line_total_paisa),
+      notes: item.notes ?? null,
+      customizations: item.customizations ?? {},
     })),
     confirmedAt: order.confirmed_at.toISOString(),
     cancelledAt: order.cancelled_at?.toISOString() ?? null,

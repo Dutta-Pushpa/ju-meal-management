@@ -8,7 +8,6 @@ import {
   Bell,
   CalendarClock,
   Check,
-  ChevronDown,
   CircleHelp,
   Clock3,
   Coffee,
@@ -46,12 +45,18 @@ interface Money {
   amountPaisa: number;
   amountFormatted: string;
 }
+interface MenuCustomizationOption {
+  key: string;
+  label?: string;
+  choices: string[];
+}
 interface DashboardMenuItem {
   id: number;
   name: string;
   description: string | null;
   category: string | null;
   price: Money;
+  customizationOptions: MenuCustomizationOption[];
 }
 interface Restaurant {
   id: number;
@@ -898,59 +903,79 @@ function DashboardPage() {
 function MenuPage({ orderMode }: { orderMode: boolean }) {
   const { session } = useSession();
   const { data, loading, error, refresh } = useDashboard();
-  const [restaurantId, setRestaurantId] = useState<number | null>(null);
   const [quantities, setQuantities] = useState<Record<number, number>>({});
+  const [notes, setNotes] = useState<Record<number, string>>({});
+  const [customizations, setCustomizations] = useState<Record<number, Record<string, string>>>({});
   const [orderDate, setOrderDate] = useState('');
+  const [reviewing, setReviewing] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [feedback, setFeedback] = useState('');
+  const [confirmation, setConfirmation] = useState<string | null>(null);
   const [orderError, setOrderError] = useState('');
-  const navigate = useNavigate();
   useEffect(() => {
-    if (data && restaurantId === null && data.restaurants.length)
-      setRestaurantId(data.restaurants[0].id);
     if (data && !orderDate) {
       const availableDate = data.ordering.isOpenToday ? data.asOfDate : data.ordering.nextOrderDate;
       if (typeof availableDate === 'string') setOrderDate(availableDate);
     }
-  }, [data, restaurantId, orderDate]);
+  }, [data, orderDate]);
   if (loading) return <LoadingPage title="Loading restaurant menus" />;
   if (error || !data)
     return <ErrorPanel message={error ?? 'Menus are unavailable.'} onRetry={refresh} />;
-  const restaurant = data.restaurants.find((entry) => entry.id === restaurantId) ?? null;
-  const cartItems = (restaurant?.menu ?? []).filter((item) => (quantities[item.id] ?? 0) > 0);
-  const cartTotal = cartItems.reduce(
-    (sum, item) => sum + item.price.amountPaisa * (quantities[item.id] ?? 0),
+  const selected = data.restaurants.flatMap((restaurant) =>
+    restaurant.menu
+      .filter((item) => (quantities[item.id] ?? 0) > 0)
+      .map((item) => ({
+        restaurant,
+        item,
+        quantity: quantities[item.id] ?? 0,
+        customizations: customizations[item.id] ?? {},
+      })),
+  );
+  const total = selected.reduce(
+    (sum, line) => sum + line.item.price.amountPaisa * line.quantity,
     0,
   );
-  async function placeOrder() {
-    if (!restaurant || !cartItems.length || !orderDate) return;
+  const grouped = data.restaurants
+    .map((restaurant) => ({
+      restaurant,
+      lines: selected.filter((line) => line.restaurant.id === restaurant.id),
+    }))
+    .filter((group) => group.lines.length > 0);
+  async function submitCheckout() {
+    if (!selected.length || !orderDate) return;
     setBusy(true);
-    setFeedback('');
     setOrderError('');
     try {
-      const result = await api.post<MealOrder>(
-        '/orders',
+      const result = await api.post<{ checkoutId: string; replayed: boolean; orders: MealOrder[] }>(
+        '/orders/checkout',
         {
           orderDate,
-          foodLocationId: restaurant.id,
           idempotencyKey: crypto.randomUUID(),
-          items: cartItems.map((item) => ({ menuItemId: item.id, quantity: quantities[item.id] })),
+          items: selected.map(({ item, quantity, customizations }) => ({
+            menuItemId: item.id,
+            quantity,
+            notes: notes[item.id] || null,
+            customizations: Object.fromEntries(
+              Object.entries(customizations).filter(([, value]) => value.length > 0),
+            ),
+          })),
         },
         session?.token,
       );
-      setFeedback(`Order #${result.id} confirmed.`);
+      setConfirmation(
+        `${result.orders.length} restaurant order${result.orders.length === 1 ? '' : 's'} confirmed in checkout ${result.checkoutId.slice(0, 8)}.`,
+      );
       setQuantities({});
-      navigate('/orders');
+      setNotes({});
+      setCustomizations({});
+      setReviewing(false);
     } catch (reason) {
       const code = reason instanceof ApiError ? reason.code : '';
       setOrderError(
         code === 'BUDGET_INSUFFICIENT'
-          ? 'This order exceeds your remaining budget. Adjust your cart or review your budget.'
-          : code === 'ORDERING_CLOSED' || code === 'ORDERING_DISABLED'
-            ? 'Ordering is not available for this date. Choose an available ordering day.'
-            : reason instanceof Error
-              ? reason.message
-              : 'Your order could not be placed. Please try again.',
+          ? 'This cart exceeds your remaining budget.'
+          : reason instanceof Error
+            ? reason.message
+            : 'Your checkout could not be completed.',
       );
     } finally {
       setBusy(false);
@@ -961,30 +986,25 @@ function MenuPage({ orderMode }: { orderMode: boolean }) {
       <div className="page-heading">
         <div>
           <div className="eyebrow">{orderMode ? 'CHECKOUT' : 'FOOD DIRECTORY'}</div>
-          <h1>{orderMode ? 'Place an order' : 'Browse the menu'}</h1>
+          <h1>{orderMode ? 'Build your meal' : 'Browse the menu'}</h1>
           <p className="muted">
             {orderMode
-              ? 'Choose one restaurant and build your meal.'
-              : 'Explore today’s available restaurants and meal options.'}
+              ? 'Add items from any participating restaurant. They will be sent as separate vendor orders.'
+              : 'Explore every participating restaurant and its available menu.'}
           </p>
         </div>
-        {orderMode && (
-          <Link to="/menu" className="button subtle">
-            <Search size={16} /> Browse menu
-          </Link>
-        )}
       </div>
-      {feedback && (
+      {confirmation && (
         <div className="alert-banner success" role="status">
-          <Check size={19} />
-          {feedback}
+          <Check size={19} /> {confirmation}{' '}
+          <Link to="/orders" className="small-link">
+            View order history
+          </Link>
         </div>
       )}
       {orderMode && (
         <div className={`alert-banner ${data.ordering.isOpenToday ? 'info' : 'warning'}`}>
-          <div className="alert-symbol">
-            <CalendarClock size={18} />
-          </div>
+          <CalendarClock size={18} />
           <div>
             <strong>
               {data.ordering.isOpenToday
@@ -993,9 +1013,9 @@ function MenuPage({ orderMode }: { orderMode: boolean }) {
             </strong>
             <span>
               {data.ordering.isOpenToday
-                ? `Today’s cutoff is ${data.ordering.cutoffTime} (${data.ordering.timezone}).`
+                ? `Global cutoff is ${data.ordering.cutoffTime} (${data.ordering.timezone}). Each restaurant may have its own operating hours.`
                 : data.ordering.nextOrderDate
-                  ? `The next available date is ${formatDate(data.ordering.nextOrderDate)}. The server will confirm date availability at checkout.`
+                  ? `Next available date: ${formatDate(data.ordering.nextOrderDate)}.`
                   : 'No ordering dates are currently open.'}
             </span>
           </div>
@@ -1010,50 +1030,33 @@ function MenuPage({ orderMode }: { orderMode: boolean }) {
             min={data.asOfDate}
             value={orderDate}
             onChange={(event) => setOrderDate(event.target.value)}
-            disabled={!data.ordering.nextOrderDate && !data.ordering.isOpenToday}
           />
-          <span>Final date eligibility is checked securely when you submit.</span>
+          <span>Vendor availability and budget are checked again at checkout.</span>
         </section>
       )}
       {!data.restaurants.length ? (
         <EmptyState
           icon={<Utensils size={20} />}
           title="No restaurants available"
-          body="There are no active restaurants in the menu right now."
+          body="There are no active restaurants at the moment."
         />
       ) : (
-        <div className="menu-layout">
-          <aside className="card restaurant-selector">
-            <div className="eyebrow">RESTAURANTS</div>
-            {data.restaurants.map((entry) => (
-              <button
-                className={`restaurant-option ${entry.id === restaurantId ? 'selected' : ''}`}
-                key={entry.id}
-                onClick={() => {
-                  setRestaurantId(entry.id);
-                  setOrderError('');
-                }}
-              >
-                <span className="restaurant-mark">
-                  <Coffee size={18} />
-                </span>
-                <span>
-                  <strong>{entry.name}</strong>
-                  <small>{entry.menu.length} menu items</small>
-                </span>
-                <ChevronDown size={15} />
-              </button>
-            ))}
-          </aside>
+        <div className={orderMode ? 'menu-layout' : 'menu-layout single-column'}>
           <section className="card menu-panel">
-            {restaurant ? (
-              <>
-                <div className="card-heading menu-title">
+            <div className="card-heading menu-title">
+              <div>
+                <div className="eyebrow">PARTICIPATING RESTAURANTS</div>
+                <h2>Menus and availability</h2>
+              </div>
+              <span className="menu-count">{data.restaurants.length} restaurants</span>
+            </div>
+            {data.restaurants.map((restaurant) => (
+              <div key={restaurant.id} className="restaurant-menu-block">
+                <div className="card-heading">
                   <div>
-                    <div className="eyebrow">TODAY’S MENU</div>
-                    <h2>{restaurant.name}</h2>
+                    <h3>{restaurant.name}</h3>
                     <p className="muted">
-                      {restaurant.description || 'Fresh meals available from this restaurant.'}
+                      {restaurant.description || 'Restaurant menu'} · Available items only
                     </p>
                   </div>
                   <span className="menu-count">{restaurant.menu.length} items</span>
@@ -1069,6 +1072,41 @@ function MenuPage({ orderMode }: { orderMode: boolean }) {
                           <strong>{item.name}</strong>
                           <span>{item.description || item.category || 'Menu item'}</span>
                           {item.category && <small>{item.category}</small>}
+                          {orderMode && (quantities[item.id] ?? 0) > 0 && (
+                            <input
+                              aria-label={`Notes for ${item.name}`}
+                              placeholder="Optional preparation note"
+                              value={notes[item.id] ?? ''}
+                              onChange={(event) =>
+                                setNotes((old) => ({ ...old, [item.id]: event.target.value }))
+                              }
+                            />
+                          )}
+                          {orderMode &&
+                            item.customizationOptions.map((option) => (
+                              <label className="customization-field" key={option.key}>
+                                {option.label || option.key}
+                                <select
+                                  value={customizations[item.id]?.[option.key] ?? ''}
+                                  onChange={(event) =>
+                                    setCustomizations((old) => ({
+                                      ...old,
+                                      [item.id]: {
+                                        ...(old[item.id] ?? {}),
+                                        [option.key]: event.target.value,
+                                      },
+                                    }))
+                                  }
+                                >
+                                  <option value="">Choose…</option>
+                                  {option.choices.map((choice) => (
+                                    <option key={choice} value={choice}>
+                                      {choice}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                            ))}
                         </div>
                         <strong className="menu-price">{item.price.amountFormatted}</strong>
                         {orderMode && (
@@ -1104,51 +1142,121 @@ function MenuPage({ orderMode }: { orderMode: boolean }) {
                   </div>
                 ) : (
                   <EmptyInline
-                    title="No menu items right now"
-                    body="This restaurant has no currently available menu items."
+                    title="No available items"
+                    body="This restaurant has no orderable items right now."
                   />
                 )}
-                {orderMode && restaurant.menu.length > 0 && (
+              </div>
+            ))}
+          </section>
+          {orderMode && (
+            <aside className="card restaurant-selector">
+              <div className="eyebrow">YOUR CART</div>
+              {!selected.length ? (
+                <p className="muted">Add items from multiple restaurants to review them here.</p>
+              ) : (
+                <>
+                  {grouped.map(({ restaurant, lines }) => (
+                    <div key={restaurant.id} className="cart-group">
+                      <strong>{restaurant.name}</strong>
+                      {lines.map(({ item, quantity }) => (
+                        <div className="cart-line" key={item.id}>
+                          <span>
+                            {quantity} × {item.name}
+                          </span>
+                          <strong>{((item.price.amountPaisa * quantity) / 100).toFixed(2)}৳</strong>
+                        </div>
+                      ))}
+                      <div className="cart-vendor-total">
+                        Restaurant total:{' '}
+                        {(
+                          lines.reduce(
+                            (sum, line) => sum + line.item.price.amountPaisa * line.quantity,
+                            0,
+                          ) / 100
+                        ).toFixed(2)}
+                        ৳
+                      </div>
+                    </div>
+                  ))}
                   <div className="checkout-bar">
                     <div>
-                      <span>
-                        {cartItems.reduce((sum, item) => sum + (quantities[item.id] ?? 0), 0)} items
-                        selected
-                      </span>
-                      <strong>৳{(cartTotal / 100).toFixed(2)}</strong>
+                      <span>{selected.reduce((sum, line) => sum + line.quantity, 0)} items</span>
+                      <strong>৳{(total / 100).toFixed(2)}</strong>
                     </div>
                     <button
                       className="button primary"
-                      disabled={busy || cartItems.length === 0 || !orderDate}
-                      onClick={() => {
-                        void placeOrder();
-                      }}
+                      disabled={busy || !orderDate}
+                      onClick={() => setReviewing(true)}
                     >
-                      <ShoppingCart size={17} />
-                      {busy ? 'Submitting…' : 'Place order'}
+                      <ShoppingCart size={17} /> Review checkout
                     </button>
                   </div>
-                )}
-                {orderError && (
-                  <div className="inline-error order-feedback" role="alert">
-                    <AlertCircle size={17} />
-                    {orderError}
-                  </div>
-                )}
-                {orderMode && data.budget && (
                   <div className="checkout-hint">
-                    Available weekly budget:{' '}
-                    <strong>{data.budget.remaining.amountFormatted}</strong>{' '}
-                    <Link to="/budget">View budget</Link>
+                    Available budget:{' '}
+                    <strong>{data.budget?.remaining.amountFormatted ?? 'Unavailable'}</strong>
                   </div>
-                )}
-              </>
-            ) : (
-              <EmptyInline
-                title="Choose a restaurant"
-                body="Select a restaurant to see its available menu."
-              />
+                </>
+              )}
+            </aside>
+          )}
+        </div>
+      )}
+      {reviewing && (
+        <div className="modal-backdrop">
+          <section className="card checkout-review" role="dialog" aria-modal="true">
+            <div className="card-heading">
+              <div>
+                <div className="eyebrow">FINAL REVIEW</div>
+                <h2>Confirm your complete order</h2>
+                <p className="muted">
+                  Each restaurant receives its own order. Different vendor fulfillment times are
+                  preserved.
+                </p>
+              </div>
+              <button
+                className="icon-button"
+                onClick={() => setReviewing(false)}
+                aria-label="Close review"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            {grouped.map(({ restaurant, lines }) => (
+              <div className="review-group" key={restaurant.id}>
+                <strong>{restaurant.name}</strong>
+                {lines.map(({ item, quantity }) => (
+                  <div className="cart-line" key={item.id}>
+                    <span>
+                      {quantity} × {item.name}
+                    </span>
+                    <strong>{((item.price.amountPaisa * quantity) / 100).toFixed(2)}৳</strong>
+                  </div>
+                ))}
+              </div>
+            ))}
+            <div className="review-total">
+              <span>Overall total</span>
+              <strong>৳{(total / 100).toFixed(2)}</strong>
+            </div>
+            {orderError && (
+              <div className="inline-error" role="alert">
+                <AlertCircle size={17} />
+                {orderError}
+              </div>
             )}
+            <div className="checkout-bar">
+              <button className="button subtle" onClick={() => setReviewing(false)}>
+                Back to cart
+              </button>
+              <button
+                className="button primary"
+                disabled={busy}
+                onClick={() => void submitCheckout()}
+              >
+                {busy ? 'Submitting…' : 'Confirm and place orders'}
+              </button>
+            </div>
           </section>
         </div>
       )}

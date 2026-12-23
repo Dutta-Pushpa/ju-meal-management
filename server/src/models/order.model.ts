@@ -4,6 +4,7 @@ export interface OrderItemInput {
   menuItemId: number;
   quantity: number;
   notes: string | null;
+  customizations?: Record<string, string>;
 }
 
 export interface PricedMenuItem {
@@ -11,6 +12,7 @@ export interface PricedMenuItem {
   food_location_id: number;
   name: string;
   price_paisa: number;
+  customization_options: unknown[];
 }
 
 export interface CreatedOrder {
@@ -35,6 +37,13 @@ export interface OrderReadRow extends CreatedOrder {
   teacher_id: number;
 }
 
+export interface MultiRestaurantOrderInput {
+  teacherId: number;
+  orderDate: string;
+  idempotencyKey: string;
+  items: OrderItemInput[];
+}
+
 export interface OrderQueryFilters {
   orderDate?: string | undefined;
   from?: string | undefined;
@@ -49,6 +58,8 @@ export interface OrderItemRow {
   unit_price_paisa_snapshot: number;
   quantity: number;
   line_total_paisa: number;
+  notes?: string | null;
+  customizations?: Record<string, string>;
 }
 
 export interface OrderStatusEventRow {
@@ -131,7 +142,7 @@ export async function findPeriodForDate(
 
 export async function findPricedItems(db: Queryable, ids: number[]): Promise<PricedMenuItem[]> {
   const { rows } = await db.query<PricedMenuItem>(
-    `SELECT m.id, m.food_location_id, m.name, m.price_paisa
+    `SELECT m.id, m.food_location_id, m.name, m.price_paisa, m.customization_options
        FROM menu_items m
        JOIN food_locations l ON l.id = m.food_location_id AND l.is_active
       WHERE m.id = ANY($1::bigint[]) AND m.is_active AND m.is_available
@@ -191,6 +202,7 @@ export async function createOrderItem(
       input.quantity,
       item.price_paisa * input.quantity,
       input.notes,
+      JSON.stringify(input.customizations ?? {}),
     ],
   );
 }
@@ -233,7 +245,7 @@ export async function findOrder(db: Queryable, orderId: number): Promise<Created
 export async function findOrderItems(db: Queryable, orderId: number): Promise<OrderItemRow[]> {
   const { rows } = await db.query<OrderItemRow>(
     `SELECT id, menu_item_id, item_name_snapshot, unit_price_paisa_snapshot,
-            quantity, line_total_paisa
+            quantity, line_total_paisa, notes, customizations
        FROM order_items WHERE order_id = $1 ORDER BY id`,
     [orderId],
   );
@@ -313,7 +325,7 @@ export async function findItemsForOrders(db: Queryable, orderIds: number[]) {
   if (orderIds.length === 0) return [];
   const { rows } = await db.query<OrderItemRow & { order_id: number }>(
     `SELECT order_id, id, menu_item_id, item_name_snapshot, unit_price_paisa_snapshot,
-            quantity, line_total_paisa
+            quantity, line_total_paisa, notes, customizations
        FROM order_items WHERE order_id = ANY($1::bigint[]) ORDER BY order_id, id`,
     [orderIds],
   );
@@ -438,5 +450,106 @@ export async function recordActualCost(
             actual_cost_recorded_at = now(), actual_cost_recorded_by = $4
       WHERE id = $1`,
     [orderId, input.actualTotalPaisa, input.note, input.recordedBy],
+  );
+}
+
+export async function findVendorSchedule(db: Queryable, locationId: number, orderDate: string) {
+  const { rows } = await db.query<{
+    operating_days: number[];
+    opens_at: string | null;
+    closes_at: string | null;
+    collection_time: string | null;
+    delivery_time: string | null;
+  }>(
+    `SELECT operating_days, opens_at, closes_at, collection_time, delivery_time
+         FROM food_locations WHERE id = $1 AND is_active
+          AND operating_days @> jsonb_build_array(EXTRACT(ISODOW FROM $2::date)::int) LIMIT 1`,
+    [locationId, orderDate],
+  );
+  return rows[0];
+}
+
+export async function createCheckoutBatch(
+  db: Queryable,
+  input: { teacherId: number; orderDate: string; idempotencyKey: string; totalPaisa: number },
+): Promise<string> {
+  const { rows } = await db.query<{ id: string }>(
+    `INSERT INTO checkout_batches (teacher_id, order_date, idempotency_key, total_paisa) VALUES ($1,$2,$3,$4) RETURNING id`,
+    [input.teacherId, input.orderDate, input.idempotencyKey, input.totalPaisa],
+  );
+  return rows[0]!.id;
+}
+
+export async function findCheckoutBatch(db: Queryable, teacherId: number, key: string) {
+  const { rows } = await db.query<{ id: string; order_date: string; total_paisa: number }>(
+    `SELECT id, to_char(order_date, 'YYYY-MM-DD') AS order_date, total_paisa FROM checkout_batches WHERE teacher_id=$1 AND idempotency_key=$2`,
+    [teacherId, key],
+  );
+  return rows[0];
+}
+
+export async function attachOrderToCheckoutBatch(db: Queryable, orderId: number, batchId: string) {
+  await db.query(`UPDATE orders SET checkout_batch_id=$2 WHERE id=$1`, [orderId, batchId]);
+}
+
+export async function updateOrderTotal(db: Queryable, orderId: number, totalPaisa: number) {
+  await db.query(`UPDATE orders SET total_paisa=$2 WHERE id=$1`, [orderId, totalPaisa]);
+}
+
+export async function replaceOrderItems(
+  db: Queryable,
+  orderId: number,
+  items: Array<{ item: PricedMenuItem; input: OrderItemInput }>,
+) {
+  await db.query(`DELETE FROM order_items WHERE order_id=$1`, [orderId]);
+  for (const line of items) await createOrderItem(db, orderId, line.item, line.input);
+}
+
+export async function insertOrderEditEvent(
+  db: Queryable,
+  input: {
+    orderId: number;
+    teacherId: number;
+    previousTotalPaisa: number;
+    newTotalPaisa: number;
+    previousItems: unknown;
+    newItems: unknown;
+    reason: string | null;
+  },
+) {
+  await db.query(
+    `INSERT INTO order_edit_events (order_id,teacher_id,previous_total_paisa,new_total_paisa,delta_paisa,previous_items,new_items,reason) VALUES ($1,$2,$3,$4,$4-$3,$5,$6,$7)`,
+    [
+      input.orderId,
+      input.teacherId,
+      input.previousTotalPaisa,
+      input.newTotalPaisa,
+      JSON.stringify(input.previousItems),
+      JSON.stringify(input.newItems),
+      input.reason,
+    ],
+  );
+}
+
+export async function insertOrderAdjustment(
+  db: Queryable,
+  input: {
+    teacherId: number;
+    periodId: number;
+    orderId: number;
+    amountPaisa: number;
+    reason: string;
+  },
+) {
+  await db.query(
+    `INSERT INTO budget_ledger (teacher_id,budget_period_id,entry_type,amount_paisa,order_id,reason,created_by) VALUES ($1,$2,$3,$4,$5,$6,$1)`,
+    [
+      input.teacherId,
+      input.periodId,
+      input.amountPaisa < 0 ? 'debit' : 'refund',
+      input.amountPaisa,
+      input.orderId,
+      input.reason,
+    ],
   );
 }

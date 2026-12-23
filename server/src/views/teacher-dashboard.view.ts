@@ -40,6 +40,7 @@ export function presentTeacherDashboard(data: {
       description: string | null;
       category: string | null;
       pricePaisa: number;
+      customizationOptions: unknown[];
     }>;
   }>;
   recentTransactions: DashboardTransactionRow[];
@@ -86,6 +87,7 @@ export function presentTeacherDashboard(data: {
         description: item.description,
         category: item.category,
         price: money(item.pricePaisa),
+        customizationOptions: item.customizationOptions,
       })),
     })),
     recentTransactions: data.recentTransactions.map((row) => ({

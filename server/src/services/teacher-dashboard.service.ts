@@ -51,6 +51,7 @@ export async function getTeacherDashboard(db: Database, teacherId: number) {
         description: string | null;
         category: string | null;
         pricePaisa: number;
+        customizationOptions: unknown[];
       }>;
     }
   >();
@@ -74,6 +75,7 @@ export async function getTeacherDashboard(db: Database, teacherId: number) {
         description: row.menu_item_description,
         category: row.category,
         pricePaisa: row.price_paisa,
+        customizationOptions: row.customization_options ?? [],
       });
     }
   }

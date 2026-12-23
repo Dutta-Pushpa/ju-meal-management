@@ -438,3 +438,21 @@ past orders with matching ledger entries so the reports have something to show.
 **Every seeded record is fictional.** Restaurant names are illustrative. Prices
 are not verified real-world prices and must be confirmed before production use.
 No real teacher personal data is ever seeded.
+
+## Multi-restaurant checkout additions (migration 0006)
+
+`checkout_batches` is the teacher-side aggregate for one submission. It stores
+one idempotency key and total, while existing `orders` rows remain one order per
+restaurant and point back through `orders.checkout_batch_id`. The checkout
+transaction creates all child orders and all vendor ledger debits together.
+
+`food_locations.operating_days`, `opens_at`, `closes_at`, `collection_time`, and
+`delivery_time` hold vendor-specific operating and fulfillment information.
+`menu_items.customization_options` stores the available option descriptors as a
+JSON array, and `order_items.customizations` snapshots the teacher's selected
+values without changing historical menu data.
+
+`order_edit_events` is append-only history of each pre-cutoff replacement,
+including previous and new item JSON, totals, delta, reason, and actor. Budget
+changes are compensating entries in the append-only ledger; no financial row is
+rewritten.

@@ -18,6 +18,8 @@
 -- schema_migrations is deliberately not truncated: seeding is about demo data,
 -- and removing migration history would break future migrate runs.
 TRUNCATE TABLE
+  order_edit_events,
+  checkout_batches,
   order_status_events,
   order_items,
   budget_ledger,

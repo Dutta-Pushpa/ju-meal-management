@@ -33,6 +33,7 @@ export interface DashboardRestaurantRow {
   menu_item_description: string | null;
   category: string | null;
   price_paisa: number | null;
+  customization_options: unknown[] | null;
 }
 
 export async function findTeacherProfile(
@@ -98,7 +99,7 @@ export async function listAvailableRestaurants(db: Queryable): Promise<Dashboard
   const { rows } = await db.query<DashboardRestaurantRow>(
     `SELECT l.id, l.name, l.name_bn, l.description,
             m.id AS menu_item_id, m.name AS menu_item_name,
-            m.description AS menu_item_description, m.category, m.price_paisa
+            m.description AS menu_item_description, m.category, m.price_paisa, m.customization_options
        FROM food_locations l
        LEFT JOIN menu_items m
          ON m.food_location_id = l.id AND m.is_active AND m.is_available
