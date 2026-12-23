@@ -14,7 +14,7 @@ export default tseslint.config(
   {
     languageOptions: {
       parserOptions: {
-        projectService: true,
+        projectService: { allowDefaultProject: ['client/vite.config.ts'] },
         tsconfigRootDir: import.meta.dirname,
       },
     },
