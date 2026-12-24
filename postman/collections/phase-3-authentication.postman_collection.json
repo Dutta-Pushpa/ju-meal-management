@@ -1,25 +1,75 @@
 {
   "info": {
-    "name": "Phase 3 — Authentication and authorisation",
-    "description": "Phase 3: registration, sign in, sign out, session restore, and the role guards.\n\nSelf-contained. Run it with `npm run test:api:phase3` against a migrated and seeded database.",
+    "_postman_id": "a2c99d85-7aef-e142-2cd7-ece9e0308b66",
+    "name": "Phase 3 — Authentication and roles",
+    "description": "Lab task B: registration, sign-in, JWT, protected endpoints and roles.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Pre-condition of every request: each {{value}} it uses must exist. If not, it is not sent.",
+          "const parts = [pm.request.url.toString(), pm.request.body?.raw ?? '', ...pm.request.headers.map((h) => h.value)];",
+          "const missing = [...parts.join(' ').matchAll(/{{(\\w+)}}/g)].map((m) => m[1]).filter((name) => !pm.variables.get(name));",
+          "pm.test('pre: everything this request needs is ready', () => pm.expect(missing).to.eql([]));",
+          "if (missing.length > 0) pm.execution.skipRequest();"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Post-condition of every request: one answer format, no server error, no password hash.",
+          "if (pm.response.code !== 204) {",
+          "  pm.test('post: the answer has the documented format', () => {",
+          "    pm.expect(pm.response.code).to.be.below(500);",
+          "    pm.expect(pm.response.json()).to.have.property(pm.response.code < 400 ? 'data' : 'error');",
+          "    pm.expect(pm.response.text()).to.not.match(/password_?hash|\\$2[aby]\\$/i);",
+          "  });",
+          "}"
+        ]
+      }
+    }
+  ],
   "item": [
     {
-      "name": "01 System",
+      "name": "00 Check the server",
       "item": [
         {
           "name": "Health",
           "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Start clean: forget what an earlier run stored, and give this run its own number.",
+                  "Object.keys(pm.environment.toObject()).filter((name) => /(Token|Id|tries|saved\\w+)$/.test(name)).forEach((name) => pm.environment.unset(name));",
+                  "pm.environment.set('runId', String(Date.now()));",
+                  "const month = new Date();",
+                  "month.setUTCMonth(month.getUTCMonth() + 2, 15);",
+                  "pm.environment.set('orderDate', month.toISOString().slice(0, 10));",
+                  "pm.environment.set('orderYear', String(month.getUTCFullYear()));",
+                  "pm.environment.set('orderMonth', String(month.getUTCMonth() + 1));"
+                ]
+              }
+            },
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('status is 200', () => pm.response.to.have.status(200));",
-                  "const b = pm.response.json();",
-                  "pm.test('the API is healthy', () => pm.expect(b.data.status).to.eql('ok'));",
-                  "pm.test('the database is reachable', () => pm.expect(b.data.database).to.eql('up'));"
+                  "const d = pm.response.json().data;",
+                  "const safe = d.environment === 'test' || pm.variables.get('allowNonTestServer') === 'true';",
+                  "pm.test('the API and its database are up', () => pm.expect([d.status, d.database]).to.eql(['ok', 'up']));",
+                  "pm.test('pre: this is a test server, safe to write to', () => pm.expect(safe, 'NODE_ENV is ' + d.environment).to.eql(true));",
+                  "if (d.status !== 'ok' || !safe) pm.execution.setNextRequest(null);"
                 ]
               }
             }
@@ -27,11 +77,135 @@
           "request": {
             "method": "GET",
             "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/health",
-              "host": ["{{baseUrl}}"],
-              "path": ["health"]
+            "url": "{{baseUrl}}/health",
+            "description": "Stops the run unless the API is healthy and is a test server, because the collections write data."
+          }
+        }
+      ]
+    },
+    {
+      "name": "01 Registration",
+      "item": [
+        {
+          "name": "Register a new teacher",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 201', () => pm.response.to.have.status(201));",
+                  "const d = pm.response.json().data;",
+                  "pm.test('returns an active teacher', () => pm.expect([d.role, d.isActive]).to.eql(['TEACHER', true]));",
+                  "pm.environment.set('newUserId', String(d.id));"
+                ]
+              }
             }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"fullName\":\"Newman {{runId}}\",\"email\":\"newman-{{runId}}@example.edu\",\"password\":\"NewmanPass123!\",\"role\":\"TEACHER\"}"
+            },
+            "url": "{{baseUrl}}/api/auth/register"
+          }
+        },
+        {
+          "name": "A taken email is refused",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 409', () => pm.response.to.have.status(409));",
+                  "pm.test('error code is EMAIL_ALREADY_EXISTS', () => pm.expect(pm.response.json().error.code).to.eql('EMAIL_ALREADY_EXISTS'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"fullName\":\"Newman\",\"email\":\"newman-{{runId}}@example.edu\",\"password\":\"NewmanPass123!\",\"role\":\"TEACHER\"}"
+            },
+            "url": "{{baseUrl}}/api/auth/register"
+          }
+        },
+        {
+          "name": "A malformed email is refused",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('error code is VALIDATION_ERROR', () => pm.expect(pm.response.json().error.code).to.eql('VALIDATION_ERROR'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"fullName\":\"Newman\",\"email\":\"not-an-email\",\"password\":\"NewmanPass123!\"}"
+            },
+            "url": "{{baseUrl}}/api/auth/register"
+          }
+        },
+        {
+          "name": "A short password is refused",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('error code is VALIDATION_ERROR', () => pm.expect(pm.response.json().error.code).to.eql('VALIDATION_ERROR'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"fullName\":\"Newman\",\"email\":\"short-{{runId}}@example.edu\",\"password\":\"short\"}"
+            },
+            "url": "{{baseUrl}}/api/auth/register"
+          }
+        },
+        {
+          "name": "A visitor cannot create an administrator",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 403', () => pm.response.to.have.status(403));",
+                  "pm.test('error code is FORBIDDEN', () => pm.expect(pm.response.json().error.code).to.eql('FORBIDDEN'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"fullName\":\"Newman\",\"email\":\"admin-{{runId}}@example.edu\",\"password\":\"NewmanPass123!\",\"role\":\"ADMIN\"}"
+            },
+            "url": "{{baseUrl}}/api/auth/register"
           }
         }
       ]
@@ -40,7 +214,7 @@
       "name": "02 Sign in",
       "item": [
         {
-          "name": "Login as admin",
+          "name": "Sign in as admin",
           "event": [
             {
               "listen": "test",
@@ -48,44 +222,25 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('status is 200', () => pm.response.to.have.status(200));",
-                  "const b = pm.response.json();",
-                  "pm.test('returns a bearer token', () => {",
-                  "  pm.expect(b.data.accessToken).to.be.a('string').and.not.empty;",
-                  "  pm.expect(b.data.tokenType).to.eql('Bearer');",
-                  "});",
-                  "pm.test('the account is an administrator', () => pm.expect(b.data.user.role).to.eql('ADMIN'));",
-                  "pm.environment.set('adminToken', b.data.accessToken);",
-                  "pm.environment.set('adminUserId', String(b.data.user.id));"
+                  "const d = pm.response.json().data;",
+                  "pm.test('the role is ADMIN', () => pm.expect(d.user.role).to.eql('ADMIN'));",
+                  "pm.environment.set('adminToken', String(d.accessToken));"
                 ]
               }
             }
           ],
           "request": {
             "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"{{adminPassword}}\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
+              "raw": "{\"email\":\"{{adminEmail}}\",\"password\":\"{{adminPassword}}\"}"
             },
-            "url": {
-              "raw": "{{baseUrl}}/api/auth/login",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "auth", "login"]
-            }
+            "url": "{{baseUrl}}/api/auth/login"
           }
         },
         {
-          "name": "Login as staff",
+          "name": "Sign in as staff",
           "event": [
             {
               "listen": "test",
@@ -93,40 +248,25 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('status is 200', () => pm.response.to.have.status(200));",
-                  "const b = pm.response.json();",
-                  "pm.test('the account is staff', () => pm.expect(b.data.user.role).to.eql('STAFF'));",
-                  "pm.environment.set('staffToken', b.data.accessToken);",
-                  "pm.environment.set('staffUserId', String(b.data.user.id));"
+                  "const d = pm.response.json().data;",
+                  "pm.test('the role is STAFF', () => pm.expect(d.user.role).to.eql('STAFF'));",
+                  "pm.environment.set('staffToken', String(d.accessToken));"
                 ]
               }
             }
           ],
           "request": {
             "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"{{staffEmail}}\",\n  \"password\": \"{{staffPassword}}\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
+              "raw": "{\"email\":\"{{staffEmail}}\",\"password\":\"{{staffPassword}}\"}"
             },
-            "url": {
-              "raw": "{{baseUrl}}/api/auth/login",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "auth", "login"]
-            }
+            "url": "{{baseUrl}}/api/auth/login"
           }
         },
         {
-          "name": "Login as teacher",
+          "name": "Sign in as the new teacher",
           "event": [
             {
               "listen": "test",
@@ -134,77 +274,29 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('status is 200', () => pm.response.to.have.status(200));",
-                  "const b = pm.response.json();",
-                  "pm.test('the account is a teacher', () => pm.expect(b.data.user.role).to.eql('TEACHER'));",
-                  "pm.environment.set('teacherToken', b.data.accessToken);",
-                  "pm.environment.set('teacherUserId', String(b.data.user.id));"
+                  "const d = pm.response.json().data;",
+                  "pm.test('it is the account just registered', () => pm.expect(String(d.user.id)).to.eql(pm.environment.get('newUserId')));",
+                  "pm.environment.set('newUserToken', String(d.accessToken));",
+                  "// The same token with the role changed to ADMIN and the old signature, used further down.",
+                  "const [head, claims, signature] = d.accessToken.split('.');",
+                  "const edited = { ...JSON.parse(atob(claims.replace(/-/g, '+').replace(/_/g, '/'))), role: 'ADMIN' };",
+                  "pm.environment.set('editedToken', [head, btoa(JSON.stringify(edited)).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, ''), signature].join('.'));"
                 ]
               }
             }
           ],
           "request": {
             "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"{{teacherEmail}}\",\n  \"password\": \"{{teacherPassword}}\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
+              "raw": "{\"email\":\"newman-{{runId}}@example.edu\",\"password\":\"NewmanPass123!\"}"
             },
-            "url": {
-              "raw": "{{baseUrl}}/api/auth/login",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "auth", "login"]
-            }
+            "url": "{{baseUrl}}/api/auth/login"
           }
         },
         {
-          "name": "Current user",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
-                  "const b = pm.response.json();",
-                  "pm.test('returns the signed-in administrator', () => {",
-                  "  pm.expect(b.data.email).to.eql(pm.environment.get('adminEmail'));",
-                  "  pm.expect(b.data.role).to.eql('ADMIN');",
-                  "});",
-                  "pm.test('never exposes a password hash', () => {",
-                  "  pm.expect(b.data).to.not.have.property('passwordHash');",
-                  "  pm.expect(b.data).to.not.have.property('password_hash');",
-                  "});"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "GET",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{adminToken}}"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/auth/me",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "auth", "me"]
-            }
-          }
-        },
-        {
-          "name": "Wrong password is rejected",
+          "name": "A wrong password is refused",
           "event": [
             {
               "listen": "test",
@@ -212,187 +304,48 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('status is 401', () => pm.response.to.have.status(401));",
-                  "pm.test('does not reveal whether the account exists', () => pm.expect(pm.response.json().error.code).to.eql('UNAUTHORIZED'));"
+                  "pm.test('error code is UNAUTHORIZED', () => pm.expect(pm.response.json().error.code).to.eql('UNAUTHORIZED'));"
                 ]
               }
             }
           ],
           "request": {
             "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"{{teacherEmail}}\",\n  \"password\": \"DefinitelyWrong123!\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
+              "raw": "{\"email\":\"newman-{{runId}}@example.edu\",\"password\":\"DefinitelyWrong123!\"}"
             },
-            "url": {
-              "raw": "{{baseUrl}}/api/auth/login",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "auth", "login"]
-            }
+            "url": "{{baseUrl}}/api/auth/login"
           }
         }
       ]
     },
     {
-      "name": "03 Registration",
+      "name": "03 Valid, invalid and missing tokens",
       "item": [
         {
-          "name": "Register a teacher",
+          "name": "A valid token is accepted",
           "event": [
-            {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": ["pm.variables.set('newUserEmail', `newman${Date.now()}@example.edu`);"]
-              }
-            },
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('status is 201', () => pm.response.to.have.status(201));",
-                  "const b = pm.response.json();",
-                  "pm.test('returns the created account', () => {",
-                  "  pm.expect(b.data.email).to.eql(pm.variables.get('newUserEmail'));",
-                  "  pm.expect(b.data.role).to.eql('TEACHER');",
-                  "  pm.expect(b.data.isActive).to.eql(true);",
-                  "});",
-                  "pm.environment.set('newUserId', String(b.data.id));"
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('returns the owner of the token', () => pm.expect(String(pm.response.json().data.id)).to.eql(pm.environment.get('newUserId')));"
                 ]
               }
             }
           ],
           "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"fullName\": \"Newman Teacher\",\n  \"email\": \"{{newUserEmail}}\",\n  \"password\": \"NewmanPass123!\",\n  \"role\": \"TEACHER\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/auth/register",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "auth", "register"]
-            }
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{newUserToken}}" }],
+            "url": "{{baseUrl}}/api/auth/me"
           }
         },
         {
-          "name": "Duplicate email is rejected",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 409', () => pm.response.to.have.status(409));",
-                  "pm.test('reports a duplicate email', () => pm.expect(pm.response.json().error.code).to.eql('EMAIL_ALREADY_EXISTS'));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"fullName\": \"Newman Teacher\",\n  \"email\": \"{{newUserEmail}}\",\n  \"password\": \"NewmanPass123!\",\n  \"role\": \"TEACHER\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/auth/register",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "auth", "register"]
-            }
-          }
-        },
-        {
-          "name": "Short password is rejected",
-          "event": [
-            {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.variables.set('shortPasswordEmail', `short${Date.now()}@example.edu`);"
-                ]
-              }
-            },
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 400', () => pm.response.to.have.status(400));",
-                  "const e = pm.response.json().error;",
-                  "pm.test('reports a validation failure', () => {",
-                  "  pm.expect(e.code).to.eql('VALIDATION_ERROR');",
-                  "  pm.expect(e.details).to.be.an('array').and.not.empty;",
-                  "});"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"fullName\": \"Short Password\",\n  \"email\": \"{{shortPasswordEmail}}\",\n  \"password\": \"short\",\n  \"role\": \"TEACHER\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/auth/register",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "auth", "register"]
-            }
-          }
-        }
-      ]
-    },
-    {
-      "name": "04 Negative cases",
-      "item": [
-        {
-          "name": "A protected endpoint requires a token",
+          "name": "A missing token is refused",
           "event": [
             {
               "listen": "test",
@@ -400,23 +353,15 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('status is 401', () => pm.response.to.have.status(401));",
-                  "pm.test('reports unauthorized', () => pm.expect(pm.response.json().error.code).to.eql('UNAUTHORIZED'));"
+                  "pm.test('error code is UNAUTHORIZED', () => pm.expect(pm.response.json().error.code).to.eql('UNAUTHORIZED'));"
                 ]
               }
             }
           ],
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/api/auth/me",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "auth", "me"]
-            }
-          }
+          "request": { "method": "GET", "header": [], "url": "{{baseUrl}}/api/auth/me" }
         },
         {
-          "name": "A malformed token is rejected",
+          "name": "An invalid token is refused",
           "event": [
             {
               "listen": "test",
@@ -424,139 +369,44 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('status is 401', () => pm.response.to.have.status(401));",
-                  "pm.test('reports unauthorized', () => pm.expect(pm.response.json().error.code).to.eql('UNAUTHORIZED'));"
+                  "pm.test('error code is UNAUTHORIZED', () => pm.expect(pm.response.json().error.code).to.eql('UNAUTHORIZED'));"
                 ]
               }
             }
           ],
           "request": {
             "method": "GET",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer not-a-real-token"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/locations",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "locations"]
-            }
+            "header": [{ "key": "Authorization", "value": "Bearer not-a-real-token" }],
+            "url": "{{baseUrl}}/api/auth/me"
           }
         },
         {
-          "name": "An unknown route returns 404",
+          "name": "A token edited to say ADMIN is refused",
           "event": [
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('status is 404', () => pm.response.to.have.status(404));",
-                  "pm.test('uses the shared error envelope', () => pm.expect(pm.response.json().error.code).to.eql('NOT_FOUND'));"
+                  "pm.test('status is 401', () => pm.response.to.have.status(401));",
+                  "pm.test('error code is UNAUTHORIZED', () => pm.expect(pm.response.json().error.code).to.eql('UNAUTHORIZED'));"
                 ]
               }
             }
           ],
           "request": {
             "method": "GET",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{adminToken}}"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/does-not-exist",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "does-not-exist"]
-            }
+            "header": [{ "key": "Authorization", "value": "Bearer {{editedToken}}" }],
+            "url": "{{baseUrl}}/api/staff/users"
           }
         }
       ]
     },
     {
-      "name": "05 Authorisation boundaries",
+      "name": "04 Roles",
       "item": [
         {
-          "name": "Self-registration cannot mint an administrator",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 400', () => pm.response.to.have.status(400));",
-                  "pm.test('reports a validation failure', () => pm.expect(pm.response.json().error.code).to.eql('VALIDATION_ERROR'));",
-                  "pm.test('no account is created', () => pm.expect(pm.response.json().data).to.eql(undefined));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"fullName\": \"Newman Escalation\",\n  \"email\": \"newman-escalation-{{$timestamp}}@example.edu\",\n  \"password\": \"NewmanPass123!\",\n  \"role\": \"ADMIN\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/auth/register",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "auth", "register"]
-            }
-          }
-        },
-        {
-          "name": "Self-registration cannot mint a staff account",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 400', () => pm.response.to.have.status(400));",
-                  "pm.test('reports a validation failure', () => pm.expect(pm.response.json().error.code).to.eql('VALIDATION_ERROR'));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"fullName\": \"Newman Escalation\",\n  \"email\": \"newman-escalation-staff-{{$timestamp}}@example.edu\",\n  \"password\": \"NewmanPass123!\",\n  \"role\": \"STAFF\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/auth/register",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "auth", "register"]
-            }
-          }
-        },
-        {
-          "name": "A teacher cannot reach the staff role probe",
+          "name": "Staff endpoint: a teacher is refused",
           "event": [
             {
               "listen": "test",
@@ -564,28 +414,56 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('status is 403', () => pm.response.to.have.status(403));",
-                  "pm.test('reports forbidden', () => pm.expect(pm.response.json().error.code).to.eql('FORBIDDEN'));"
+                  "pm.test('error code is FORBIDDEN', () => pm.expect(pm.response.json().error.code).to.eql('FORBIDDEN'));"
                 ]
               }
             }
           ],
           "request": {
             "method": "GET",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{teacherToken}}"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/auth/staff-check",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "auth", "staff-check"]
-            }
+            "header": [{ "key": "Authorization", "value": "Bearer {{newUserToken}}" }],
+            "url": "{{baseUrl}}/api/auth/staff-check"
           }
         },
         {
-          "name": "Staff reaches the staff role probe",
+          "name": "Staff endpoint: staff are allowed",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('status is 200', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{staffToken}}" }],
+            "url": "{{baseUrl}}/api/auth/staff-check"
+          }
+        },
+        {
+          "name": "Admin endpoint: staff are refused",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 403', () => pm.response.to.have.status(403));",
+                  "pm.test('error code is FORBIDDEN', () => pm.expect(pm.response.json().error.code).to.eql('FORBIDDEN'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{staffToken}}" }],
+            "url": "{{baseUrl}}/api/staff/users"
+          }
+        },
+        {
+          "name": "Admin endpoint: an administrator is allowed",
           "event": [
             {
               "listen": "test",
@@ -593,30 +471,21 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('status is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('reports the account is allowed', () => pm.expect(pm.response.json().data.allowed).to.eql(true));"
+                  "pm.test('lists the new teacher', () => pm.expect(pm.response.json().data.map((u) => String(u.id))).to.include(pm.environment.get('newUserId')));"
                 ]
               }
             }
           ],
           "request": {
             "method": "GET",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{staffToken}}"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/auth/staff-check",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "auth", "staff-check"]
-            }
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/staff/users"
           }
         }
       ]
     },
     {
-      "name": "99 Teardown",
+      "name": "99 Sign out and clean up",
       "item": [
         {
           "name": "Sign out",
@@ -625,30 +494,18 @@
               "listen": "test",
               "script": {
                 "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('confirms the sign out', () => pm.expect(pm.response.json().data.message).to.be.a('string'));"
-                ]
+                "exec": ["pm.test('status is 200', () => pm.response.to.have.status(200));"]
               }
             }
           ],
           "request": {
             "method": "POST",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{teacherToken}}"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/auth/logout",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "auth", "logout"]
-            }
+            "header": [{ "key": "Authorization", "value": "Bearer {{newUserToken}}" }],
+            "url": "{{baseUrl}}/api/auth/logout"
           }
         },
         {
-          "name": "The revoked token no longer works",
+          "name": "Check: the token no longer works",
           "event": [
             {
               "listen": "test",
@@ -656,24 +513,56 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('status is 401', () => pm.response.to.have.status(401));",
-                  "pm.test('reports unauthorized', () => pm.expect(pm.response.json().error.code).to.eql('UNAUTHORIZED'));"
+                  "pm.test('error code is UNAUTHORIZED', () => pm.expect(pm.response.json().error.code).to.eql('UNAUTHORIZED'));"
                 ]
               }
             }
           ],
           "request": {
             "method": "GET",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{teacherToken}}"
+            "header": [{ "key": "Authorization", "value": "Bearer {{newUserToken}}" }],
+            "url": "{{baseUrl}}/api/auth/me"
+          }
+        },
+        {
+          "name": "Delete the new teacher",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('status is 200', () => pm.response.to.have.status(200));"]
               }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/auth/me",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "auth", "me"]
             }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/staff/users/{{newUserId}}"
+          }
+        },
+        {
+          "name": "Check: the deleted account cannot sign in",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 401', () => pm.response.to.have.status(401));",
+                  "pm.test('error code is UNAUTHORIZED', () => pm.expect(pm.response.json().error.code).to.eql('UNAUTHORIZED'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"email\":\"newman-{{runId}}@example.edu\",\"password\":\"NewmanPass123!\"}"
+            },
+            "url": "{{baseUrl}}/api/auth/login"
           }
         }
       ]

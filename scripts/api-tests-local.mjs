@@ -10,8 +10,10 @@
 // TypeScript, so the script is run through the tsx loader.
 //
 // Usage:
-//   npm run test:api:local
-//   npm run test:api:local -- phase5
+//   npm run test:api:local                 run every phase
+//   npm run test:api:local -- phase5       run one phase
+//   npm run test:api:serve                 only start the test API and leave it
+//                                          running, for the Postman app
 //
 // `npm run test:api` still runs the collection against an API that is already
 // running, which is what CI does.
@@ -25,6 +27,7 @@ import { Client } from 'pg';
 import {
   ADMIN_DATABASE,
   databaseNameOf,
+  isLocalHost,
   resolveTestDatabaseUrl,
 } from '../server/tests/helpers/test-database-url.js';
 
@@ -62,19 +65,22 @@ async function main() {
   const port = process.env['PORT'] ?? '4000';
   const baseUrl = `http://localhost:${port}`;
 
-  // The collection is a test client, not a real user, and it makes far more
-  // requests in a minute than any human would. The default budget of 300
-  // requests per 15 minutes is exhausted by a single run, which would fail the
-  // suite with spurious 429s rather than testing the API contract.
+  // A short window, so that a second run is not blocked by the sign-in attempts
+  // the first one used up. The number of attempts is the real default, because
+  // the security phase tests it.
   const env = {
     ...process.env,
     DATABASE_URL: testUrl,
     DATABASE_ADMIN_URL: testUrl,
     NODE_ENV: 'test',
     PORT: port,
+    // A local PostgreSQL has no certificate; .env may ask for one because it
+    // describes a hosted database.
+    ...(isLocalHost(new URL(testUrl).hostname) ? { DB_SSL: 'false' } : {}),
+    BCRYPT_COST: '10',
+    LOG_LEVEL: process.env['LOG_LEVEL'] ?? 'error',
     RATE_LIMIT_MAX_REQUESTS: process.env['RATE_LIMIT_MAX_REQUESTS'] ?? '5000',
     RATE_LIMIT_WINDOW_MINUTES: process.env['RATE_LIMIT_WINDOW_MINUTES'] ?? '1',
-    LOGIN_RATE_LIMIT_MAX_ATTEMPTS: process.env['LOGIN_RATE_LIMIT_MAX_ATTEMPTS'] ?? '50',
   };
 
   /** Run a script and wait for it. The exit code is the result. */
@@ -167,7 +173,7 @@ async function main() {
     return false;
   }
 
-  console.log(`Test database: ${testDatabase}\n`);
+  console.log(`Test database: ${testDatabase} on ${new URL(testUrl).hostname}\n`);
 
   await createDatabaseIfMissing();
 
@@ -207,6 +213,14 @@ async function main() {
     if (!(await waitForHealth(60_000, api))) {
       console.error('\nThe API did not become healthy within 60s.\n');
       process.exitCode = 1;
+      return;
+    }
+
+    if (process.argv.includes('--serve')) {
+      console.log(`\nTest API ready at ${baseUrl}. Run the collections in Postman now.`);
+      console.log('Press Ctrl+C to stop it.\n');
+      process.on('SIGINT', () => api.kill());
+      await new Promise((resolve) => api.on('close', resolve));
       return;
     }
 

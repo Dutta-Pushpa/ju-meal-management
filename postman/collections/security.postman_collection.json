@@ -1,0 +1,395 @@
+{
+  "info": {
+    "_postman_id": "8eec7bc4-6180-8e0b-8a28-783d0bec1a3a",
+    "name": "Security",
+    "description": "Lab task A: security headers, CORS, injection and the sign-in limit. HTTPS is not covered, because the API serves plain HTTP.\n\nThe sign-in limit repeats one request, so run this with the Collection Runner or Newman.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Pre-condition of every request: each {{value}} it uses must exist. If not, it is not sent.",
+          "const parts = [pm.request.url.toString(), pm.request.body?.raw ?? '', ...pm.request.headers.map((h) => h.value)];",
+          "const missing = [...parts.join(' ').matchAll(/{{(\\w+)}}/g)].map((m) => m[1]).filter((name) => !pm.variables.get(name));",
+          "pm.test('pre: everything this request needs is ready', () => pm.expect(missing).to.eql([]));",
+          "if (missing.length > 0) pm.execution.skipRequest();"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Post-condition of every request: one answer format, no server error, no password hash.",
+          "if (pm.response.code !== 204) {",
+          "  pm.test('post: the answer has the documented format', () => {",
+          "    pm.expect(pm.response.code).to.be.below(500);",
+          "    pm.expect(pm.response.json()).to.have.property(pm.response.code < 400 ? 'data' : 'error');",
+          "    pm.expect(pm.response.text()).to.not.match(/password_?hash|\\$2[aby]\\$/i);",
+          "  });",
+          "}"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "00 Check the server",
+      "item": [
+        {
+          "name": "Health",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Start clean: forget what an earlier run stored, and give this run its own number.",
+                  "Object.keys(pm.environment.toObject()).filter((name) => /(Token|Id|tries|saved\\w+)$/.test(name)).forEach((name) => pm.environment.unset(name));",
+                  "pm.environment.set('runId', String(Date.now()));",
+                  "const month = new Date();",
+                  "month.setUTCMonth(month.getUTCMonth() + 2, 15);",
+                  "pm.environment.set('orderDate', month.toISOString().slice(0, 10));",
+                  "pm.environment.set('orderYear', String(month.getUTCFullYear()));",
+                  "pm.environment.set('orderMonth', String(month.getUTCMonth() + 1));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "const d = pm.response.json().data;",
+                  "const safe = d.environment === 'test' || pm.variables.get('allowNonTestServer') === 'true';",
+                  "pm.test('the API and its database are up', () => pm.expect([d.status, d.database]).to.eql(['ok', 'up']));",
+                  "pm.test('pre: this is a test server, safe to write to', () => pm.expect(safe, 'NODE_ENV is ' + d.environment).to.eql(true));",
+                  "if (d.status !== 'ok' || !safe) pm.execution.setNextRequest(null);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/health",
+            "description": "Stops the run unless the API is healthy and is a test server, because the collections write data."
+          }
+        }
+      ]
+    },
+    {
+      "name": "01 Sign in",
+      "item": [
+        {
+          "name": "Sign in as admin",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "const d = pm.response.json().data;",
+                  "pm.test('the role is ADMIN', () => pm.expect(d.user.role).to.eql('ADMIN'));",
+                  "pm.environment.set('adminToken', String(d.accessToken));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"email\":\"{{adminEmail}}\",\"password\":\"{{adminPassword}}\"}"
+            },
+            "url": "{{baseUrl}}/api/auth/login"
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 Headers and CORS",
+      "item": [
+        {
+          "name": "Security headers (Helmet)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "const header = (name) => pm.response.headers.get(name);",
+                  "pm.test('Helmet headers are set', () => pm.expect([header('X-Content-Type-Options'), header('Referrer-Policy')]).to.eql(['nosniff', 'no-referrer']));",
+                  "pm.test('nothing may be loaded', () => pm.expect(header('Content-Security-Policy')).to.include(\"default-src 'none'\"));",
+                  "pm.test('the framework is not named', () => pm.expect(header('X-Powered-By')).to.not.be.ok);"
+                ]
+              }
+            }
+          ],
+          "request": { "method": "GET", "header": [], "url": "{{baseUrl}}/health" }
+        },
+        {
+          "name": "CORS: the allowed address is accepted",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('it gets permission', () => pm.expect(pm.response.headers.get('Access-Control-Allow-Origin')).to.eql(pm.variables.get('allowedOrigin')));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Origin", "value": "{{allowedOrigin}}" }],
+            "url": "{{baseUrl}}/health"
+          }
+        },
+        {
+          "name": "CORS: any other address is not",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('it gets no permission', () => pm.expect(pm.response.headers.has('Access-Control-Allow-Origin')).to.eql(false));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Origin", "value": "https://evil.example" }],
+            "url": "{{baseUrl}}/health"
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 Injection and bad input",
+      "item": [
+        {
+          "name": "SQL in the sign-in email",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 401', () => pm.response.to.have.status(401));",
+                  "pm.test('error code is UNAUTHORIZED', () => pm.expect(pm.response.json().error.code).to.eql('UNAUTHORIZED'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"email\":\"' OR '1'='1' --\",\"password\":\"NewmanPass123!\"}"
+            },
+            "url": "{{baseUrl}}/api/auth/login"
+          }
+        },
+        {
+          "name": "SQL in the id",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('error code is VALIDATION_ERROR', () => pm.expect(pm.response.json().error.code).to.eql('VALIDATION_ERROR'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/locations/1%20OR%201=1"
+          }
+        },
+        {
+          "name": "An object where text belongs",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('error code is VALIDATION_ERROR', () => pm.expect(pm.response.json().error.code).to.eql('VALIDATION_ERROR'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"email\":{\"$ne\":null},\"password\":{\"$ne\":null}}"
+            },
+            "url": "{{baseUrl}}/api/auth/login"
+          }
+        },
+        {
+          "name": "A body that is not JSON",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('error code is VALIDATION_ERROR', () => pm.expect(pm.response.json().error.code).to.eql('VALIDATION_ERROR'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"email\":" },
+            "url": "{{baseUrl}}/api/auth/login"
+          }
+        },
+        {
+          "name": "SQL and a script in a text field",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 201', () => pm.response.to.have.status(201));",
+                  "pm.environment.set('locationId', String(pm.response.json().data.id));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\":\"Newman {{runId}}\",\"description\":\"'); DROP TABLE food_locations; -- <script>alert(1)</script>\"}"
+            },
+            "url": "{{baseUrl}}/api/locations"
+          }
+        },
+        {
+          "name": "Check: stored as plain text, table intact",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('post: the text came back unchanged', () => pm.expect(pm.response.json().data.description).to.eql(\"'); DROP TABLE food_locations; -- <script>alert(1)</script>\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/locations/{{locationId}}"
+          }
+        },
+        {
+          "name": "Delete the location",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('status is 200', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/locations/{{locationId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 Limit on sign-in attempts",
+      "item": [
+        {
+          "name": "Keep guessing until blocked",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const tries = Number(pm.environment.get('tries') ?? 0) + 1;",
+                  "const allowed = Number(pm.response.headers.get('RateLimit')?.match(/limit=(\\d+)/)?.[1]);",
+                  "pm.environment.set('tries', String(tries));",
+                  "pm.test('the limit is between 1 and 60', () => pm.expect(allowed).to.be.within(1, 60));",
+                  "pm.test('attempt ' + tries + ' of ' + allowed, () => pm.response.to.have.status(tries > allowed ? 429 : 401));",
+                  "if (allowed <= 60 && tries <= allowed) pm.execution.setNextRequest('Keep guessing until blocked');"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"email\":\"limit-{{runId}}@example.edu\",\"password\":\"DefinitelyWrong123!\"}"
+            },
+            "url": "{{baseUrl}}/api/auth/login",
+            "description": "Repeats itself: every attempt inside the limit answers 401, the first one after it 429. The address is made up, so no real account is blocked."
+          }
+        },
+        {
+          "name": "Check: other people can still sign in",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('status is 200', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"email\":\"{{teacherEmail}}\",\"password\":\"{{teacherPassword}}\"}"
+            },
+            "url": "{{baseUrl}}/api/auth/login"
+          }
+        }
+      ]
+    }
+  ]
+}

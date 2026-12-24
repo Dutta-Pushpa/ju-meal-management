@@ -1,78 +1,130 @@
-# Postman collections
+# Postman tests
 
-The API contract, split into one collection per implementation phase.
+Five collections test the API from the outside: 132 requests. They run
+in the Postman app and, unchanged, on the command line with Newman.
 
-| Collection                                           | Phase | What it covers                                                         |
-| ---------------------------------------------------- | ----- | ---------------------------------------------------------------------- |
-| `phase-3-authentication.postman_collection.json`     | 3     | Registration, sign in, sign out, session restore, role guards          |
-| `phase-4-locations.postman_collection.json`          | 4     | Browsing locations, reading menus, location CRUD, soft deactivation    |
-| `phase-5-menu-budget-orders.postman_collection.json` | 5     | Menu administration, budget periods, allocations, ordering, cancelling |
-| `phase-6-staff-operations.postman_collection.json`   | 6     | Staff dashboard, collection status, reports, settings, user admin      |
+| Collection                   | Run it alone with              | Covers                                                                     |
+| ---------------------------- | ------------------------------ | -------------------------------------------------------------------------- |
+| `phase-3-authentication`     | `npm run test:api -- phase3`   | Registration, sign-in, JWT, valid/invalid/missing tokens, roles            |
+| `phase-4-locations`          | `npm run test:api -- phase4`   | Create, read all, read by id, update, delete                               |
+| `phase-5-menu-budget-orders` | `npm run test:api -- phase5`   | Menu, monthly budget, orders, cancelling, budget requests                  |
+| `phase-6-staff-operations`   | `npm run test:api -- phase6`   | Collecting and delivering, daily report, settings, users, delivery routine |
+| `security`                   | `npm run test:api -- security` | Security headers, CORS, injection, limit on sign-in attempts               |
 
-## Each collection stands on its own
+## Run in the Postman app
 
-Every collection is self-contained. It begins with a **Setup** folder that
-signs in and creates the fixtures the phase needs, runs the phase's own
-requests, and ends with a **Teardown** folder that signs out. Nothing is
-carried over from another collection, so any single phase can be run on its own
-and its result is meaningful.
+1. Start the test API and leave it running. It uses its own test database and
+   fills it with demo data:
 
-Phases that need data create it in their own Setup folder:
+   ```bash
+   npm run test:api:serve
+   ```
 
-| Phase | Setup creates                                                                                     |
-| ----- | ------------------------------------------------------------------------------------------------- |
-| 3     | Nothing; the endpoints are public                                                                 |
-| 4     | The three demo sessions                                                                           |
-| 5     | Sessions, a location and a menu item, a budget period, and an allocation                          |
-| 6     | Sessions, a new account, a location and a menu item, a budget period, an allocation, and an order |
+2. In Postman choose **Import** and select the five files in
+   `postman/collections` and `postman/JU-Meal.local.postman_environment.json`.
+3. Choose the environment **JU Meal — local and CI** at the top right.
+4. Open a collection, choose **Run**, then **Run collection**. Keep the order of
+   the requests.
+5. Press `Ctrl+C` in the terminal when you are done.
 
-Each phase creates its own budget period, far enough apart in the calendar
-that two phases running back to back never produce overlapping periods.
+To send one request by itself, first send the requests above it in the same
+collection: they sign in and create the data it needs. If port 4000 is taken,
+stop the development API first.
 
-## Running them
-
-```bash
-npm run test:api              # every phase, with a summary per phase
-npm run test:api:phase3       # one phase
-npm run test:api:phase4
-npm run test:api:phase5
-npm run test:api:phase6
-```
-
-`npm run test:api` expects the API to be running against a migrated and seeded
-database. `npm run test:api:local` starts the API on the test database itself,
-runs the phases, and stops it again:
+## Run with Newman
 
 ```bash
-npm run test:api:local             # every phase
-npm run test:api:local -- phase5   # one phase
+npm run test:api:local              # does everything: database, API, tests, stop
+npm run test:api:local -- phase4    # the same for one collection
+npm run test:api                    # tests only, against an API that is already running
 ```
 
-The runner prints a summary per phase, so a broken phase is visible without
-reading the request log:
+Both exit with an error when a check fails. Reports are written to
+`newman-report/` as JSON and as JUnit XML. In GitHub Actions the job
+**API collection (Newman)** runs `npm run test:api` on every push and pull
+request.
 
-```text
-  phase3   passed   18 requests, 40 assertions
-  phase4   passed   16 requests, 37 assertions
-  phase5   passed   45 requests, 96 assertions
-  phase6   passed   35 requests, 82 assertions
-```
+## Which database is used
 
-A failure in one phase does not stop the others. Each phase writes its own
-report to `newman-report/<phase>.json`.
+The tests write data, so they never use the database the website uses:
+
+- `test:api:serve` and `test:api:local` use `TEST_DATABASE_URL` from `.env`. If it
+  is not set they use a database called `ju_meal_test` on the same server as
+  `DATABASE_URL`. **Everything in that test database is replaced at each start.**
+- To stay on your own computer, start `docker compose up -d db` and add this to
+  `.env`:
+
+  ```bash
+  TEST_DATABASE_URL=postgresql://ju_meal:ju_meal_dev_password@localhost:5432/ju_meal_test
+  ```
+
+- The first request of each collection stops the run if the API does not report
+  `NODE_ENV=test`. Set `allowNonTestServer` to `true` in the environment
+  (`ALLOW_NON_TEST_SERVER=true` for `npm run test:api`) only for a database you
+  can throw away.
+
+## Pre-conditions and post-conditions
+
+Checks whose name starts with `pre:` or `post:` show which is which in the results.
+
+| When                 | What is checked                                                                                                                                        | Where                                             |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------- |
+| Before the run       | API healthy, database reachable, test server; values of earlier runs are forgotten                                                                     | Request `Health`                                  |
+| Before every request | Every `{{value}}` it uses exists. If not, the check fails and the request is not sent                                                                  | **Scripts > Pre-request** of the collection       |
+| After every request  | The status code, and for a refusal the exact error code                                                                                                | **Scripts > Post-response** of the request        |
+| After every request  | Documented answer format, no server error, no password hash                                                                                            | **Scripts > Post-response** of the collection     |
+| After a change       | A second request, named `Check: ...` or `Read ...`, reads the data back: it was really stored, a refused request changed nothing, the balance is exact | The next request                                  |
+| At the end           | What the run created is deleted or deactivated, and changed settings are put back. The demo accounts are not changed                                   | Folder `99 Clean up`, or the last step of a topic |
+
+Every run has its own number (`runId`) in names and emails, so the collections
+can be run again and again and in any order.
+
+## Lab tasks
+
+| Lab task                                    | Collection and folder                                       |
+| ------------------------------------------- | ----------------------------------------------------------- |
+| Security headers with Helmet                | `security` > 02                                             |
+| CORS with a list of allowed addresses       | `security` > 02                                             |
+| Input checks, injection                     | `security` > 03, and the "is refused" requests everywhere   |
+| Rate limiting on sign-in                    | `security` > 04                                             |
+| Registration, input checks, duplicate email | `phase-3` > 01                                              |
+| Sign-in and JWT                             | `phase-3` > 02                                              |
+| Valid, invalid and missing tokens           | `phase-3` > 03                                              |
+| Different roles                             | `phase-3` > 04, and the "refused" requests in phases 4 to 6 |
+| CRUD: create, read, update, delete          | `phase-4` > 02 to 05                                        |
+| Newman on the command line and in CI        | `npm run test:api`, `.github/workflows/ci.yml`              |
+
+The collections are kept small on purpose. They call 34 of the 61 endpoints: the
+ones the lab tasks and the main flows need. The others, mostly lists, histories
+and variants such as the monthly report or collecting many orders at once, are
+left to the server tests in `server/tests`.
+
+Not covered here: HTTPS with a redirect, because the API serves plain HTTP; an
+expired token, which needs the server's secret and is tested in
+`server/tests/unit/token.test.ts`; and load testing with JMeter.
 
 ## The environment file
 
-`JU-Meal.local.postman_environment.json` holds the base URL, the demo account
-emails, empty password fields, and placeholders for captured values. **No real
-token or password is committed.** `scripts/api-tests.mjs` supplies the
-documented demo passwords as defaults, so a fresh checkout needs no
-configuration. `API_BASE_URL`, `ADMIN_PASSWORD`, `STAFF_PASSWORD`, and
-`TEACHER_PASSWORD` override the defaults in CI or against another host.
+It holds the address of the API, the allowed web address and the three demo
+accounts that `db/seed.ts` creates. The passwords are the public demo passwords
+and work only on seeded data. Never put a real password in this file. Tokens and
+ids are added by the scripts while a collection runs.
 
-## Adding a request
+`npm run test:api` accepts `API_BASE_URL`, `ALLOWED_ORIGIN`, and `ADMIN_`,
+`STAFF_` and `TEACHER_` with `EMAIL` or `PASSWORD` to use other values.
 
-Open the phase collection in Postman, add the request to the folder it belongs
-to, and add its assertions. A request that needs data from an earlier step in
-the same phase reads the variable that step set; a request that needs data from
-another phase must create it in its own Setup folder.
+## If something fails
+
+| Message                                       | Reason                                                                                      |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `pre: this is a test server` fails            | The API runs for development. Start it with `npm run test:api:serve`                        |
+| `pre: everything this request needs is ready` | An earlier request failed, or no environment is chosen. The first failure is the one to fix |
+| Status `429` on sign-in                       | Too many wrong passwords. Wait one minute (15 on an API not started by the commands above)  |
+| `ECONNREFUSED`                                | The API is not running, or uses another port than `baseUrl`                                 |
+
+## Add a request
+
+Add it in Postman to the folder it belongs to, give it a check for the status
+code, and follow a change with a `Check: ...` request. The shared pre- and
+post-conditions apply by themselves. Export the collection (v2.1) over the old
+file and run `npx prettier --write postman`.

@@ -1,686 +1,93 @@
 {
   "info": {
-    "name": "Phase 5 — Menus, budgets, and teacher ordering",
-    "description": "Phase 5: menu administration, budget periods and allocations, the teacher budget view, and placing and cancelling an order.\n\nSelf-contained. Run it with `npm run test:api:phase5` against a migrated and seeded database.",
+    "_postman_id": "ee0e1973-dae1-8ec2-e574-eaebf6ed864c",
+    "name": "Phase 5 — Menus, budgets and orders",
+    "description": "Uses its own teacher, location and dish, so every balance is checked to the exact amount.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Pre-condition of every request: each {{value}} it uses must exist. If not, it is not sent.",
+          "const parts = [pm.request.url.toString(), pm.request.body?.raw ?? '', ...pm.request.headers.map((h) => h.value)];",
+          "const missing = [...parts.join(' ').matchAll(/{{(\\w+)}}/g)].map((m) => m[1]).filter((name) => !pm.variables.get(name));",
+          "pm.test('pre: everything this request needs is ready', () => pm.expect(missing).to.eql([]));",
+          "if (missing.length > 0) pm.execution.skipRequest();"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Post-condition of every request: one answer format, no server error, no password hash.",
+          "if (pm.response.code !== 204) {",
+          "  pm.test('post: the answer has the documented format', () => {",
+          "    pm.expect(pm.response.code).to.be.below(500);",
+          "    pm.expect(pm.response.json()).to.have.property(pm.response.code < 400 ? 'data' : 'error');",
+          "    pm.expect(pm.response.text()).to.not.match(/password_?hash|\\$2[aby]\\$/i);",
+          "  });",
+          "}"
+        ]
+      }
+    }
+  ],
   "item": [
     {
-      "name": "01 Setup",
+      "name": "00 Check the server",
       "item": [
         {
-          "name": "Login as admin",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
-                  "const b = pm.response.json();",
-                  "pm.test('returns a bearer token', () => {",
-                  "  pm.expect(b.data.accessToken).to.be.a('string').and.not.empty;",
-                  "  pm.expect(b.data.tokenType).to.eql('Bearer');",
-                  "});",
-                  "pm.test('the account is an administrator', () => pm.expect(b.data.user.role).to.eql('ADMIN'));",
-                  "pm.environment.set('adminToken', b.data.accessToken);",
-                  "pm.environment.set('adminUserId', String(b.data.user.id));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"{{adminPassword}}\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/auth/login",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "auth", "login"]
-            }
-          }
-        },
-        {
-          "name": "Login as staff",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
-                  "const b = pm.response.json();",
-                  "pm.test('the account is staff', () => pm.expect(b.data.user.role).to.eql('STAFF'));",
-                  "pm.environment.set('staffToken', b.data.accessToken);",
-                  "pm.environment.set('staffUserId', String(b.data.user.id));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"email\": \"{{staffEmail}}\",\n  \"password\": \"{{staffPassword}}\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/auth/login",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "auth", "login"]
-            }
-          }
-        },
-        {
-          "name": "Login as teacher",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
-                  "const b = pm.response.json();",
-                  "pm.test('the account is a teacher', () => pm.expect(b.data.user.role).to.eql('TEACHER'));",
-                  "pm.environment.set('teacherToken', b.data.accessToken);",
-                  "pm.environment.set('teacherUserId', String(b.data.user.id));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"email\": \"{{teacherEmail}}\",\n  \"password\": \"{{teacherPassword}}\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/auth/login",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "auth", "login"]
-            }
-          }
-        },
-        {
-          "name": "List locations",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
-                  "const b = pm.response.json();",
-                  "pm.test('returns a list', () => pm.expect(b.data).to.be.an('array').and.not.empty);",
-                  "const botTola = b.data.find((location) => location.name === 'Bot Tola');",
-                  "pm.test('includes the seeded Bot Tola location', () => pm.expect(botTola).to.be.an('object'));",
-                  "pm.environment.set('locationId', String((botTola ?? b.data[0]).id));",
-                  "pm.test('reports a total', () => pm.expect(b.meta.total).to.be.a('number'));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "GET",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{teacherToken}}"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/locations",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "locations"]
-            }
-          }
-        },
-        {
-          "name": "Read a location menu",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
-                  "const b = pm.response.json();",
-                  "pm.test('returns the location and its items', () => {",
-                  "  pm.expect(b.data.location).to.be.an('object');",
-                  "  pm.expect(b.data.items).to.be.an('array').and.not.empty;",
-                  "});",
-                  "const available = b.data.items.filter((item) => item.isAvailable);",
-                  "pm.test('has at least one available item', () => pm.expect(available.length).to.be.above(0));",
-                  "pm.test('returns prices in paisa', () => pm.expect(available[0].price.amountPaisa).to.be.a('number'));",
-                  "pm.environment.set('menuItemId', String(available[0].id));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "GET",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{teacherToken}}"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/locations/{{locationId}}/menu",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "locations", "{{locationId}}", "menu"]
-            }
-          }
-        },
-        {
-          "name": "Create a budget period",
+          "name": "Health",
           "event": [
             {
               "listen": "prerequest",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "const DAY = 86400000;",
-                  "// This phase owns the first budget window. Phase 6 uses a later one,",
-                  "// so the two phases can run back to back without overlapping periods.",
-                  "const offsetDays = 20000 + (Math.floor(Date.now() / 1000) % 10000) * 30;",
-                  "const start = new Date(Date.UTC(2026, 0, 1) + offsetDays * DAY);",
-                  "const end = new Date(start.getTime() + 6 * DAY);",
-                  "const order = new Date(start.getTime() + 2 * DAY);",
-                  "const iso = (date) => date.toISOString().slice(0, 10);",
-                  "pm.variables.set('periodStartsOn', iso(start));",
-                  "pm.variables.set('periodEndsOn', iso(end));",
-                  "pm.variables.set('orderDate', iso(order));",
-                  "pm.variables.set('periodName', 'Newman ' + iso(start));"
+                  "// Start clean: forget what an earlier run stored, and give this run its own number.",
+                  "Object.keys(pm.environment.toObject()).filter((name) => /(Token|Id|tries|saved\\w+)$/.test(name)).forEach((name) => pm.environment.unset(name));",
+                  "pm.environment.set('runId', String(Date.now()));",
+                  "const month = new Date();",
+                  "month.setUTCMonth(month.getUTCMonth() + 2, 15);",
+                  "pm.environment.set('orderDate', month.toISOString().slice(0, 10));",
+                  "pm.environment.set('orderYear', String(month.getUTCFullYear()));",
+                  "pm.environment.set('orderMonth', String(month.getUTCMonth() + 1));"
                 ]
               }
             },
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 201', () => pm.response.to.have.status(201));",
-                  "const b = pm.response.json();",
-                  "pm.test('returns the created period', () => {",
-                  "  pm.expect(b.data.startsOn).to.eql(pm.variables.get('periodStartsOn'));",
-                  "  pm.expect(b.data.endsOn).to.eql(pm.variables.get('periodEndsOn'));",
-                  "});",
-                  "pm.environment.set('periodId', String(b.data.id));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{adminToken}}"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"name\": \"{{periodName}}\",\n  \"startsOn\": \"{{periodStartsOn}}\",\n  \"endsOn\": \"{{periodEndsOn}}\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/staff/budget-periods",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "staff", "budget-periods"]
-            }
-          }
-        },
-        {
-          "name": "Allocate budget to the teacher",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 201', () => pm.response.to.have.status(201));",
-                  "const b = pm.response.json();",
-                  "pm.test('records the allocation and its ledger entry', () => {",
-                  "  pm.expect(b.data.allocation.amount.amountPaisa).to.eql(500000);",
-                  "  pm.expect(b.data.ledgerEntry.entryType).to.eql('allocation');",
-                  "});"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{adminToken}}"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"teacherId\": {{teacherUserId}},\n  \"budgetPeriodId\": {{periodId}},\n  \"amountPaisa\": 500000,\n  \"reason\": \"Newman allocation\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/staff/budgets/allocations",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "staff", "budgets", "allocations"]
-            }
-          }
-        }
-      ]
-    },
-    {
-      "name": "02 Menu administration",
-      "item": [
-        {
-          "name": "Create a menu item",
-          "event": [
-            {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": ["pm.variables.set('menuItemName', 'Newman Item ' + Date.now());"]
-              }
-            },
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 201', () => pm.response.to.have.status(201));",
-                  "const b = pm.response.json();",
-                  "pm.test('returns the created item', () => {",
-                  "  pm.expect(b.data.name).to.eql(pm.variables.get('menuItemName'));",
-                  "  pm.expect(b.data.price.amountPaisa).to.eql(9500);",
-                  "  pm.expect(b.data.isAvailable).to.eql(true);",
-                  "});",
-                  "pm.environment.set('createdMenuItemId', String(b.data.id));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{adminToken}}"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"foodLocationId\": {{locationId}},\n  \"name\": \"{{menuItemName}}\",\n  \"description\": \"Created by the API collection\",\n  \"category\": \"lunch\",\n  \"pricePaisa\": 9500,\n  \"isAvailable\": true\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/staff/menu-items",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "staff", "menu-items"]
-            }
-          }
-        },
-        {
-          "name": "Update the menu item",
-          "event": [
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('status is 200', () => pm.response.to.have.status(200));",
-                  "const b = pm.response.json();",
-                  "pm.test('applies both changes', () => {",
-                  "  pm.expect(b.data.price.amountPaisa).to.eql(9900);",
-                  "  pm.expect(b.data.isAvailable).to.eql(false);",
-                  "});"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "PATCH",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{adminToken}}"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"pricePaisa\": 9900,\n  \"isAvailable\": false\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/staff/menu-items/{{createdMenuItemId}}",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "staff", "menu-items", "{{createdMenuItemId}}"]
-            }
-          }
-        },
-        {
-          "name": "Deactivate the menu item",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('the item is now inactive', () => pm.expect(pm.response.json().data.isActive).to.eql(false));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "DELETE",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{adminToken}}"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/staff/menu-items/{{createdMenuItemId}}",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "staff", "menu-items", "{{createdMenuItemId}}"]
-            }
-          }
-        },
-        {
-          "name": "A teacher cannot manage the menu",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 403', () => pm.response.to.have.status(403));",
-                  "pm.test('reports forbidden', () => pm.expect(pm.response.json().error.code).to.eql('FORBIDDEN'));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{teacherToken}}"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"foodLocationId\": 1,\n  \"name\": \"Teacher Attempt\",\n  \"pricePaisa\": 100\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/staff/menu-items",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "staff", "menu-items"]
-            }
-          }
-        }
-      ]
-    },
-    {
-      "name": "03 Budget administration",
-      "item": [
-        {
-          "name": "Duplicate allocation is rejected",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 409', () => pm.response.to.have.status(409));",
-                  "pm.test('reports a duplicate allocation', () => pm.expect(pm.response.json().error.code).to.eql('DUPLICATE_ALLOCATION'));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{adminToken}}"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"teacherId\": {{teacherUserId}},\n  \"budgetPeriodId\": {{periodId}},\n  \"amountPaisa\": 500000,\n  \"reason\": \"Duplicate\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/staff/budgets/allocations",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "staff", "budgets", "allocations"]
-            }
-          }
-        },
-        {
-          "name": "Adjust the budget",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 201', () => pm.response.to.have.status(201));",
-                  "const b = pm.response.json();",
-                  "pm.test('records a signed adjustment', () => {",
-                  "  pm.expect(b.data.entryType).to.eql('adjustment');",
-                  "  pm.expect(b.data.amount.amountPaisa).to.eql(-1000);",
-                  "});"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{adminToken}}"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"teacherId\": {{teacherUserId}},\n  \"budgetPeriodId\": {{periodId}},\n  \"amountPaisa\": -1000,\n  \"reason\": \"Newman adjustment\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/staff/budgets/adjustments",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "staff", "budgets", "adjustments"]
-            }
-          }
-        },
-        {
-          "name": "Read the admin budget ledger",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
-                  "const b = pm.response.json();",
-                  "pm.test('returns the allocation and the adjustment', () => {",
-                  "  pm.expect(b.data).to.be.an('array').with.lengthOf.at.least(2);",
-                  "  pm.expect(b.meta.total).to.be.at.least(2);",
-                  "});"
+                  "const d = pm.response.json().data;",
+                  "const safe = d.environment === 'test' || pm.variables.get('allowNonTestServer') === 'true';",
+                  "pm.test('the API and its database are up', () => pm.expect([d.status, d.database]).to.eql(['ok', 'up']));",
+                  "pm.test('pre: this is a test server, safe to write to', () => pm.expect(safe, 'NODE_ENV is ' + d.environment).to.eql(true));",
+                  "if (d.status !== 'ok' || !safe) pm.execution.setNextRequest(null);"
                 ]
               }
             }
           ],
           "request": {
             "method": "GET",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{adminToken}}"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/staff/budgets/ledger?teacherId={{teacherUserId}}&period={{periodId}}",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "staff", "budgets", "ledger"],
-              "query": [
-                {
-                  "key": "teacherId",
-                  "value": "{{teacherUserId}}"
-                },
-                {
-                  "key": "period",
-                  "value": "{{periodId}}"
-                }
-              ]
-            }
-          }
-        },
-        {
-          "name": "Staff without budgets:allocate cannot allocate",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 403', () => pm.response.to.have.status(403));",
-                  "pm.test('reports forbidden', () => pm.expect(pm.response.json().error.code).to.eql('FORBIDDEN'));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{staffToken}}"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"teacherId\": {{teacherUserId}},\n  \"budgetPeriodId\": {{periodId}},\n  \"amountPaisa\": 100,\n  \"reason\": \"Not allowed\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/staff/budgets/allocations",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "staff", "budgets", "allocations"]
-            }
+            "header": [],
+            "url": "{{baseUrl}}/health",
+            "description": "Stops the run unless the API is healthy and is a test server, because the collections write data."
           }
         }
       ]
     },
     {
-      "name": "04 Teacher budget",
+      "name": "01 Set-up",
       "item": [
         {
-          "name": "Read own budget",
+          "name": "Sign in as admin",
           "event": [
             {
               "listen": "test",
@@ -689,36 +96,24 @@
                 "exec": [
                   "pm.test('status is 200', () => pm.response.to.have.status(200));",
                   "const d = pm.response.json().data;",
-                  "pm.test('shows the allocation', () => pm.expect(d.allocated.amountPaisa).to.eql(500000));",
-                  "const expected = d.allocated.amountPaisa - d.spent.amountPaisa + d.refunded.amountPaisa + d.adjusted.amountPaisa;",
-                  "pm.test('available is the signed ledger sum', () => pm.expect(d.available.amountPaisa).to.eql(expected));"
+                  "pm.test('the role is ADMIN', () => pm.expect(d.user.role).to.eql('ADMIN'));",
+                  "pm.environment.set('adminToken', String(d.accessToken));"
                 ]
               }
             }
           ],
           "request": {
-            "method": "GET",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{teacherToken}}"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/teacher/budget?period={{periodId}}",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "teacher", "budget"],
-              "query": [
-                {
-                  "key": "period",
-                  "value": "{{periodId}}"
-                }
-              ]
-            }
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"email\":\"{{adminEmail}}\",\"password\":\"{{adminPassword}}\"}"
+            },
+            "url": "{{baseUrl}}/api/auth/login"
           }
         },
         {
-          "name": "Read own ledger",
+          "name": "Sign in as staff",
           "event": [
             {
               "listen": "test",
@@ -726,38 +121,246 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('status is 200', () => pm.response.to.have.status(200));",
-                  "const b = pm.response.json();",
-                  "pm.test('returns the allocation and adjustment', () => {",
-                  "  pm.expect(b.data).to.be.an('array').with.lengthOf.at.least(2);",
-                  "  pm.expect(b.meta.total).to.be.at.least(2);",
-                  "});"
+                  "const d = pm.response.json().data;",
+                  "pm.test('the role is STAFF', () => pm.expect(d.user.role).to.eql('STAFF'));",
+                  "pm.environment.set('staffToken', String(d.accessToken));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"email\":\"{{staffEmail}}\",\"password\":\"{{staffPassword}}\"}"
+            },
+            "url": "{{baseUrl}}/api/auth/login"
+          }
+        },
+        {
+          "name": "Register a new teacher",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 201', () => pm.response.to.have.status(201));",
+                  "const d = pm.response.json().data;",
+                  "pm.test('returns an active teacher', () => pm.expect([d.role, d.isActive]).to.eql(['TEACHER', true]));",
+                  "pm.environment.set('newUserId', String(d.id));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"fullName\":\"Newman {{runId}}\",\"email\":\"newman-{{runId}}@example.edu\",\"password\":\"NewmanPass123!\",\"role\":\"TEACHER\"}"
+            },
+            "url": "{{baseUrl}}/api/auth/register"
+          }
+        },
+        {
+          "name": "Sign in as the new teacher",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "const d = pm.response.json().data;",
+                  "pm.test('it is the account just registered', () => pm.expect(String(d.user.id)).to.eql(pm.environment.get('newUserId')));",
+                  "pm.environment.set('newUserToken', String(d.accessToken));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"email\":\"newman-{{runId}}@example.edu\",\"password\":\"NewmanPass123!\"}"
+            },
+            "url": "{{baseUrl}}/api/auth/login"
+          }
+        },
+        {
+          "name": "Create a location",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 201', () => pm.response.to.have.status(201));",
+                  "pm.environment.set('locationId', String(pm.response.json().data.id));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"name\":\"Newman {{runId}}\"}" },
+            "url": "{{baseUrl}}/api/locations"
+          }
+        },
+        {
+          "name": "Create a dish at 95.00",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 201', () => pm.response.to.have.status(201));",
+                  "pm.environment.set('menuItemId', String(pm.response.json().data.id));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"foodLocationId\":{{locationId}},\"name\":\"Newman Rice\",\"priceMinor\":9500}"
+            },
+            "url": "{{baseUrl}}/api/staff/menu-items"
+          }
+        },
+        {
+          "name": "Allocate 500.00 to the teacher",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('status is 201', () => pm.response.to.have.status(201));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"teacherId\":{{newUserId}},\"year\":{{orderYear}},\"month\":{{orderMonth}},\"amountMinor\":50000}"
+            },
+            "url": "{{baseUrl}}/api/staff/budgets/allocations"
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 Menu",
+      "item": [
+        {
+          "name": "Update the price",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('status is 200', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{staffToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"priceMinor\":9900}" },
+            "url": "{{baseUrl}}/api/staff/menu-items/{{menuItemId}}"
+          }
+        },
+        {
+          "name": "Check: teachers see the new price",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('post: 99.00', () => pm.expect(pm.response.json().data.items[0].price.amountMinor).to.eql(9900));"
                 ]
               }
             }
           ],
           "request": {
             "method": "GET",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{teacherToken}}"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/teacher/budget/ledger?period={{periodId}}",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "teacher", "budget", "ledger"],
-              "query": [
-                {
-                  "key": "period",
-                  "value": "{{periodId}}"
-                }
-              ]
-            }
+            "header": [{ "key": "Authorization", "value": "Bearer {{newUserToken}}" }],
+            "url": "{{baseUrl}}/api/locations/{{locationId}}/menu"
           }
         },
         {
-          "name": "A teacher cannot read another budget",
+          "name": "Put the price back",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('status is 200', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{staffToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"priceMinor\":9500}" },
+            "url": "{{baseUrl}}/api/staff/menu-items/{{menuItemId}}"
+          }
+        },
+        {
+          "name": "A price of zero is refused",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('error code is VALIDATION_ERROR', () => pm.expect(pm.response.json().error.code).to.eql('VALIDATION_ERROR'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"foodLocationId\":{{locationId}},\"name\":\"Free\",\"priceMinor\":0}"
+            },
+            "url": "{{baseUrl}}/api/staff/menu-items"
+          }
+        },
+        {
+          "name": "A teacher is refused",
           "event": [
             {
               "listen": "test",
@@ -765,66 +368,141 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('status is 403', () => pm.response.to.have.status(403));",
-                  "pm.test('reports forbidden', () => pm.expect(pm.response.json().error.code).to.eql('FORBIDDEN'));"
+                  "pm.test('error code is FORBIDDEN', () => pm.expect(pm.response.json().error.code).to.eql('FORBIDDEN'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{newUserToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"priceMinor\":1}" },
+            "url": "{{baseUrl}}/api/staff/menu-items/{{menuItemId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 Budget",
+      "item": [
+        {
+          "name": "A second allocation is refused",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 409', () => pm.response.to.have.status(409));",
+                  "pm.test('error code is DUPLICATE_ALLOCATION', () => pm.expect(pm.response.json().error.code).to.eql('DUPLICATE_ALLOCATION'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"teacherId\":{{newUserId}},\"year\":{{orderYear}},\"month\":{{orderMonth}},\"amountMinor\":50000}"
+            },
+            "url": "{{baseUrl}}/api/staff/budgets/allocations"
+          }
+        },
+        {
+          "name": "Staff cannot allocate",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 403', () => pm.response.to.have.status(403));",
+                  "pm.test('error code is FORBIDDEN', () => pm.expect(pm.response.json().error.code).to.eql('FORBIDDEN'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{staffToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"teacherId\":{{newUserId}},\"year\":{{orderYear}},\"month\":{{orderMonth}},\"amountMinor\":100}"
+            },
+            "url": "{{baseUrl}}/api/staff/budgets/allocations"
+          }
+        },
+        {
+          "name": "Add 20.00 in cash",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('status is 201', () => pm.response.to.have.status(201));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"teacherId\":{{newUserId}},\"year\":{{orderYear}},\"month\":{{orderMonth}},\"amountMinor\":2000}"
+            },
+            "url": "{{baseUrl}}/api/staff/budgets/cash"
+          }
+        },
+        {
+          "name": "Check: only the accepted entries count",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('post: exactly 520.00 is left', () => pm.expect(pm.response.json().data.available.amountMinor).to.eql(52000));"
                 ]
               }
             }
           ],
           "request": {
             "method": "GET",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{teacherToken}}"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/teacher/budget?period={{periodId}}&teacherId=4",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "teacher", "budget"],
-              "query": [
-                {
-                  "key": "period",
-                  "value": "{{periodId}}"
-                },
-                {
-                  "key": "teacherId",
-                  "value": "4"
-                }
-              ]
-            }
+            "header": [{ "key": "Authorization", "value": "Bearer {{newUserToken}}" }],
+            "url": "{{baseUrl}}/api/teacher/budget?year={{orderYear}}&month={{orderMonth}}"
           }
         }
       ]
     },
     {
-      "name": "05 Orders",
+      "name": "04 Orders",
       "item": [
         {
           "name": "Place an order",
           "event": [
             {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": ["pm.variables.set('idempotencyKey', 'newman-order-' + Date.now());"]
-              }
-            },
-            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('status is 201', () => pm.response.to.have.status(201));",
-                  "const b = pm.response.json();",
-                  "const line = b.data.items[0];",
-                  "pm.test('returns a confirmed order', () => {",
-                  "  pm.expect(b.data.status).to.eql('CONFIRMED');",
-                  "  pm.expect(line.quantity).to.eql(2);",
-                  "});",
-                  "pm.test('computes the total from the line items', () => pm.expect(b.data.total.amountPaisa).to.eql(line.unitPrice.amountPaisa * line.quantity));",
-                  "pm.environment.set('orderId', String(b.data.id));",
-                  "pm.environment.set('orderItemId', String(line.id));"
+                  "const d = pm.response.json().data;",
+                  "pm.test('the server works out the total', () => pm.expect([d.status, d.total.amountMinor]).to.eql(['CONFIRMED', 19000]));",
+                  "pm.environment.set('orderId', String(d.id));"
                 ]
               }
             }
@@ -832,75 +510,18 @@
           "request": {
             "method": "POST",
             "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{teacherToken}}"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
+              { "key": "Authorization", "value": "Bearer {{newUserToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"orderDate\": \"{{orderDate}}\",\n  \"foodLocationId\": {{locationId}},\n  \"idempotencyKey\": \"{{idempotencyKey}}\",\n  \"items\": [{ \"menuItemId\": {{menuItemId}}, \"quantity\": 2, \"notes\": \"Newman order\" }]\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
+              "raw": "{\"orderDate\":\"{{orderDate}}\",\"foodLocationId\":{{locationId}},\"idempotencyKey\":\"newman-first-{{runId}}\",\"items\":[{\"menuItemId\":{{menuItemId}},\"quantity\":2}]}"
             },
-            "url": {
-              "raw": "{{baseUrl}}/api/orders",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "orders"]
-            }
+            "url": "{{baseUrl}}/api/orders"
           }
         },
         {
-          "name": "Replaying the same key returns the same order",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 200, not 201', () => pm.response.to.have.status(200));",
-                  "pm.test('returns the original order', () => pm.expect(String(pm.response.json().data.id)).to.eql(pm.environment.get('orderId')));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{teacherToken}}"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"orderDate\": \"{{orderDate}}\",\n  \"foodLocationId\": {{locationId}},\n  \"idempotencyKey\": \"{{idempotencyKey}}\",\n  \"items\": [{ \"menuItemId\": {{menuItemId}}, \"quantity\": 2, \"notes\": \"Newman order\" }]\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/orders",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "orders"]
-            }
-          }
-        },
-        {
-          "name": "List my orders",
+          "name": "Sending the same order again",
           "event": [
             {
               "listen": "test",
@@ -908,35 +529,27 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('status is 200', () => pm.response.to.have.status(200));",
-                  "const b = pm.response.json();",
-                  "pm.test('includes the order just placed', () => pm.expect(b.data.map((order) => String(order.id))).to.include(pm.environment.get('orderId')));"
+                  "pm.test('returns the first order', () => pm.expect(String(pm.response.json().data.id)).to.eql(pm.environment.get('orderId')));"
                 ]
               }
             }
           ],
           "request": {
-            "method": "GET",
+            "method": "POST",
             "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{teacherToken}}"
-              }
+              { "key": "Authorization", "value": "Bearer {{newUserToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
             ],
-            "url": {
-              "raw": "{{baseUrl}}/api/orders/mine?orderDate={{orderDate}}",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "orders", "mine"],
-              "query": [
-                {
-                  "key": "orderDate",
-                  "value": "{{orderDate}}"
-                }
-              ]
-            }
+            "body": {
+              "mode": "raw",
+              "raw": "{\"orderDate\":\"{{orderDate}}\",\"foodLocationId\":{{locationId}},\"idempotencyKey\":\"newman-first-{{runId}}\",\"items\":[{\"menuItemId\":{{menuItemId}},\"quantity\":2}]}"
+            },
+            "url": "{{baseUrl}}/api/orders",
+            "description": "The same idempotency key returns the first order, so a double click never orders twice."
           }
         },
         {
-          "name": "Read my order",
+          "name": "Check: the order was charged once",
           "event": [
             {
               "listen": "test",
@@ -944,700 +557,19 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('status is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('returns the requested order', () => pm.expect(String(pm.response.json().data.id)).to.eql(pm.environment.get('orderId')));"
+                  "pm.test('post: exactly 330.00 is left', () => pm.expect(pm.response.json().data.available.amountMinor).to.eql(33000));"
                 ]
               }
             }
           ],
           "request": {
             "method": "GET",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{teacherToken}}"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/orders/mine/{{orderId}}",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "orders", "mine", "{{orderId}}"]
-            }
+            "header": [{ "key": "Authorization", "value": "Bearer {{newUserToken}}" }],
+            "url": "{{baseUrl}}/api/teacher/budget?year={{orderYear}}&month={{orderMonth}}"
           }
         },
         {
-          "name": "Order after the cutoff is rejected",
-          "event": [
-            {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": ["pm.variables.set('closedKey', 'newman-closed-' + Date.now());"]
-              }
-            },
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 422', () => pm.response.to.have.status(422));",
-                  "pm.test('reports a closed ordering window', () => pm.expect(pm.response.json().error.code).to.eql('ORDERING_CLOSED'));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{teacherToken}}"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"orderDate\": \"2020-01-01\",\n  \"foodLocationId\": {{locationId}},\n  \"idempotencyKey\": \"{{closedKey}}\",\n  \"items\": [{ \"menuItemId\": {{menuItemId}}, \"quantity\": 1 }]\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/orders",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "orders"]
-            }
-          }
-        },
-        {
-          "name": "Order over the balance is rejected",
-          "event": [
-            {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": ["pm.variables.set('overBudgetKey', 'newman-over-' + Date.now());"]
-              }
-            },
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 422', () => pm.response.to.have.status(422));",
-                  "pm.test('reports an insufficient budget', () => pm.expect(pm.response.json().error.code).to.eql('BUDGET_INSUFFICIENT'));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{teacherToken}}"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"orderDate\": \"{{orderDate}}\",\n  \"foodLocationId\": {{locationId}},\n  \"idempotencyKey\": \"{{overBudgetKey}}\",\n  \"items\": [{ \"menuItemId\": {{menuItemId}}, \"quantity\": 100 }]\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/orders",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "orders"]
-            }
-          }
-        },
-        {
-          "name": "An unavailable item is rejected",
-          "event": [
-            {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": ["pm.variables.set('unavailableKey', 'newman-unavailable-' + Date.now());"]
-              }
-            },
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 422', () => pm.response.to.have.status(422));",
-                  "pm.test('reports an unavailable item', () => pm.expect(pm.response.json().error.code).to.eql('ITEM_UNAVAILABLE'));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{teacherToken}}"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"orderDate\": \"{{orderDate}}\",\n  \"foodLocationId\": 2,\n  \"idempotencyKey\": \"{{unavailableKey}}\",\n  \"items\": [{ \"menuItemId\": 10, \"quantity\": 1 }]\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/orders",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "orders"]
-            }
-          }
-        },
-        {
-          "name": "Mixed locations are rejected",
-          "event": [
-            {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": ["pm.variables.set('mixedKey', 'newman-mixed-' + Date.now());"]
-              }
-            },
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 422', () => pm.response.to.have.status(422));",
-                  "pm.test('reports mixed locations', () => pm.expect(pm.response.json().error.code).to.eql('MIXED_LOCATIONS'));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{teacherToken}}"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"orderDate\": \"{{orderDate}}\",\n  \"foodLocationId\": {{locationId}},\n  \"idempotencyKey\": \"{{mixedKey}}\",\n  \"items\": [\n    { \"menuItemId\": 1, \"quantity\": 1 },\n    { \"menuItemId\": 6, \"quantity\": 1 }\n  ]\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/orders",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "orders"]
-            }
-          }
-        },
-        {
-          "name": "Place a second order",
-          "event": [
-            {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": ["pm.variables.set('secondIdempotencyKey', 'newman-second-' + Date.now());"]
-              }
-            },
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 201', () => pm.response.to.have.status(201));",
-                  "pm.environment.set('secondOrderId', String(pm.response.json().data.id));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{teacherToken}}"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"orderDate\": \"{{orderDate}}\",\n  \"foodLocationId\": {{locationId}},\n  \"idempotencyKey\": \"{{secondIdempotencyKey}}\",\n  \"items\": [{ \"menuItemId\": {{menuItemId}}, \"quantity\": 1 }]\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/orders",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "orders"]
-            }
-          }
-        },
-        {
-          "name": "Cancel my order before the cutoff",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('the order is cancelled', () => pm.expect(pm.response.json().data.status).to.eql('CANCELLED'));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{teacherToken}}"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"reason\": \"changed my mind\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/orders/{{secondOrderId}}/cancel",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "orders", "{{secondOrderId}}", "cancel"]
-            }
-          }
-        },
-        {
-          "name": "Cancelling twice is rejected",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 422', () => pm.response.to.have.status(422));",
-                  "pm.test('reports an invalid transition', () => pm.expect(pm.response.json().error.code).to.eql('INVALID_STATUS_TRANSITION'));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{teacherToken}}"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"reason\": \"again\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/orders/{{secondOrderId}}/cancel",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "orders", "{{secondOrderId}}", "cancel"]
-            }
-          }
-        }
-      ]
-    },
-    {
-      "name": "06 Request validation",
-      "item": [
-        {
-          "name": "An order with no items is rejected",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 400', () => pm.response.to.have.status(400));",
-                  "pm.test('reports a validation failure', () => pm.expect(pm.response.json().error.code).to.eql('VALIDATION_ERROR'));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{teacherToken}}"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"orderDate\": \"{{orderDate}}\",\n  \"foodLocationId\": {{locationId}},\n  \"idempotencyKey\": \"newman-no-items-{{$timestamp}}\",\n  \"items\": []\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/orders",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "orders"]
-            }
-          }
-        },
-        {
-          "name": "A zero quantity is rejected",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 400', () => pm.response.to.have.status(400));",
-                  "pm.test('reports a validation failure', () => pm.expect(pm.response.json().error.code).to.eql('VALIDATION_ERROR'));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{teacherToken}}"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"orderDate\": \"{{orderDate}}\",\n  \"foodLocationId\": {{locationId}},\n  \"idempotencyKey\": \"newman-zero-qty-{{$timestamp}}\",\n  \"items\": [{ \"menuItemId\": {{menuItemId}}, \"quantity\": 0 }]\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/orders",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "orders"]
-            }
-          }
-        },
-        {
-          "name": "A quantity above the limit is rejected",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 400', () => pm.response.to.have.status(400));",
-                  "pm.test('reports a validation failure', () => pm.expect(pm.response.json().error.code).to.eql('VALIDATION_ERROR'));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{teacherToken}}"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"orderDate\": \"{{orderDate}}\",\n  \"foodLocationId\": {{locationId}},\n  \"idempotencyKey\": \"newman-big-qty-{{$timestamp}}\",\n  \"items\": [{ \"menuItemId\": {{menuItemId}}, \"quantity\": 101 }]\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/orders",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "orders"]
-            }
-          }
-        },
-        {
-          "name": "A malformed order date is rejected",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 400', () => pm.response.to.have.status(400));",
-                  "pm.test('reports a validation failure', () => pm.expect(pm.response.json().error.code).to.eql('VALIDATION_ERROR'));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{teacherToken}}"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"orderDate\": \"20-10-2026\",\n  \"foodLocationId\": {{locationId}},\n  \"idempotencyKey\": \"newman-bad-date-{{$timestamp}}\",\n  \"items\": [{ \"menuItemId\": {{menuItemId}}, \"quantity\": 1 }]\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/orders",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "orders"]
-            }
-          }
-        },
-        {
-          "name": "A reversed date range is rejected",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 400', () => pm.response.to.have.status(400));",
-                  "pm.test('reports a validation failure', () => pm.expect(pm.response.json().error.code).to.eql('VALIDATION_ERROR'));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "GET",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{teacherToken}}"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/orders/mine?from=2026-10-20&to=2026-10-01",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "orders", "mine"],
-              "query": [
-                {
-                  "key": "from",
-                  "value": "2026-10-20"
-                },
-                {
-                  "key": "to",
-                  "value": "2026-10-01"
-                }
-              ]
-            }
-          }
-        },
-        {
-          "name": "A budget period ending before it starts is rejected",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 400', () => pm.response.to.have.status(400));",
-                  "pm.test('reports a validation failure', () => pm.expect(pm.response.json().error.code).to.eql('VALIDATION_ERROR'));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{adminToken}}"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"name\": \"Newman reversed {{$timestamp}}\",\n  \"startsOn\": \"2026-12-01\",\n  \"endsOn\": \"2026-11-01\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/staff/budget-periods",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "staff", "budget-periods"]
-            }
-          }
-        },
-        {
-          "name": "A zero adjustment is rejected",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 400', () => pm.response.to.have.status(400));",
-                  "pm.test('reports a validation failure', () => pm.expect(pm.response.json().error.code).to.eql('VALIDATION_ERROR'));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{adminToken}}"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"teacherId\": {{teacherUserId}},\n  \"budgetPeriodId\": {{periodId}},\n  \"amountPaisa\": 0,\n  \"reason\": \"Newman zero adjustment\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/staff/budgets/adjustments",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "staff", "budgets", "adjustments"]
-            }
-          }
-        },
-        {
-          "name": "A zero-price menu item is rejected",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 400', () => pm.response.to.have.status(400));",
-                  "pm.test('reports a validation failure', () => pm.expect(pm.response.json().error.code).to.eql('VALIDATION_ERROR'));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{adminToken}}"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"foodLocationId\": {{locationId}},\n  \"name\": \"Newman zero price {{$timestamp}}\",\n  \"pricePaisa\": 0\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/staff/menu-items",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "staff", "menu-items"]
-            }
-          }
-        }
-      ]
-    },
-    {
-      "name": "07 Authorisation boundaries",
-      "item": [
-        {
-          "name": "Staff cannot place an order",
+          "name": "Someone else cannot order",
           "event": [
             {
               "listen": "test",
@@ -1645,7 +577,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('status is 403', () => pm.response.to.have.status(403));",
-                  "pm.test('reports forbidden', () => pm.expect(pm.response.json().error.code).to.eql('FORBIDDEN'));"
+                  "pm.test('error code is FORBIDDEN', () => pm.expect(pm.response.json().error.code).to.eql('FORBIDDEN'));"
                 ]
               }
             }
@@ -1653,41 +585,26 @@
           "request": {
             "method": "POST",
             "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{staffToken}}"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
+              { "key": "Authorization", "value": "Bearer {{staffToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"orderDate\": \"{{orderDate}}\",\n  \"foodLocationId\": {{locationId}},\n  \"idempotencyKey\": \"newman-staff-order-{{$timestamp}}\",\n  \"items\": [{ \"menuItemId\": {{menuItemId}}, \"quantity\": 1 }]\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
+              "raw": "{\"orderDate\":\"{{orderDate}}\",\"foodLocationId\":{{locationId}},\"idempotencyKey\":\"newman-staff-{{runId}}\",\"items\":[{\"menuItemId\":{{menuItemId}},\"quantity\":1}]}"
             },
-            "url": {
-              "raw": "{{baseUrl}}/api/orders",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "orders"]
-            }
+            "url": "{{baseUrl}}/api/orders"
           }
         },
         {
-          "name": "An administrator cannot place an order",
+          "name": "A past day is closed",
           "event": [
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('status is 403', () => pm.response.to.have.status(403));",
-                  "pm.test('reports forbidden', () => pm.expect(pm.response.json().error.code).to.eql('FORBIDDEN'));"
+                  "pm.test('status is 422', () => pm.response.to.have.status(422));",
+                  "pm.test('error code is ORDERING_CLOSED', () => pm.expect(pm.response.json().error.code).to.eql('ORDERING_CLOSED'));"
                 ]
               }
             }
@@ -1695,88 +612,26 @@
           "request": {
             "method": "POST",
             "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{adminToken}}"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
+              { "key": "Authorization", "value": "Bearer {{newUserToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"orderDate\": \"{{orderDate}}\",\n  \"foodLocationId\": {{locationId}},\n  \"idempotencyKey\": \"newman-admin-order-{{$timestamp}}\",\n  \"items\": [{ \"menuItemId\": {{menuItemId}}, \"quantity\": 1 }]\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
+              "raw": "{\"orderDate\":\"2020-01-01\",\"foodLocationId\":{{locationId}},\"idempotencyKey\":\"newman-past-{{runId}}\",\"items\":[{\"menuItemId\":{{menuItemId}},\"quantity\":1}]}"
             },
-            "url": {
-              "raw": "{{baseUrl}}/api/orders",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "orders"]
-            }
-          }
-        }
-      ]
-    },
-    {
-      "name": "08 Budget period rules",
-      "item": [
-        {
-          "name": "Overlapping budget periods are rejected",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 409', () => pm.response.to.have.status(409));",
-                  "pm.test('reports a conflicting period', () => pm.expect(pm.response.json().error.code).to.eql('BUDGET_PERIOD_ALREADY_EXISTS'));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{adminToken}}"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"name\": \"Newman overlap {{$timestamp}}\",\n  \"startsOn\": \"{{periodStartsOn}}\",\n  \"endsOn\": \"{{periodEndsOn}}\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/staff/budget-periods",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "staff", "budget-periods"]
-            }
+            "url": "{{baseUrl}}/api/orders"
           }
         },
         {
-          "name": "A duplicate period name is rejected",
+          "name": "More than the budget allows is refused",
           "event": [
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('status is 409', () => pm.response.to.have.status(409));",
-                  "pm.test('reports a conflicting period', () => pm.expect(pm.response.json().error.code).to.eql('BUDGET_PERIOD_ALREADY_EXISTS'));"
+                  "pm.test('status is 422', () => pm.response.to.have.status(422));",
+                  "pm.test('error code is BUDGET_INSUFFICIENT', () => pm.expect(pm.response.json().error.code).to.eql('BUDGET_INSUFFICIENT'));"
                 ]
               }
             }
@@ -1784,41 +639,26 @@
           "request": {
             "method": "POST",
             "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{adminToken}}"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
+              { "key": "Authorization", "value": "Bearer {{newUserToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"{{periodName}}\",\n  \"startsOn\": \"2031-01-05\",\n  \"endsOn\": \"2031-01-11\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
+              "raw": "{\"orderDate\":\"{{orderDate}}\",\"foodLocationId\":{{locationId}},\"idempotencyKey\":\"newman-big-{{runId}}\",\"items\":[{\"menuItemId\":{{menuItemId}},\"quantity\":100}]}"
             },
-            "url": {
-              "raw": "{{baseUrl}}/api/staff/budget-periods",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "staff", "budget-periods"]
-            }
+            "url": "{{baseUrl}}/api/orders"
           }
         },
         {
-          "name": "An allocation to an unknown teacher is rejected",
+          "name": "A quantity of zero is refused",
           "event": [
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('status is 404', () => pm.response.to.have.status(404));",
-                  "pm.test('reports not found', () => pm.expect(pm.response.json().error.code).to.eql('NOT_FOUND'));"
+                  "pm.test('status is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('error code is VALIDATION_ERROR', () => pm.expect(pm.response.json().error.code).to.eql('VALIDATION_ERROR'));"
                 ]
               }
             }
@@ -1826,80 +666,18 @@
           "request": {
             "method": "POST",
             "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{adminToken}}"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
+              { "key": "Authorization", "value": "Bearer {{newUserToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"teacherId\": 999999,\n  \"budgetPeriodId\": {{periodId}},\n  \"amountPaisa\": 1000,\n  \"reason\": \"Newman unknown teacher\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
+              "raw": "{\"orderDate\":\"{{orderDate}}\",\"foodLocationId\":{{locationId}},\"idempotencyKey\":\"newman-zero-{{runId}}\",\"items\":[{\"menuItemId\":{{menuItemId}},\"quantity\":0}]}"
             },
-            "url": {
-              "raw": "{{baseUrl}}/api/staff/budgets/allocations",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "staff", "budgets", "allocations"]
-            }
+            "url": "{{baseUrl}}/api/orders"
           }
         },
         {
-          "name": "An allocation to an unknown period is rejected",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 404', () => pm.response.to.have.status(404));",
-                  "pm.test('reports not found', () => pm.expect(pm.response.json().error.code).to.eql('NOT_FOUND'));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{adminToken}}"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"teacherId\": {{teacherUserId}},\n  \"budgetPeriodId\": 999999,\n  \"amountPaisa\": 1000,\n  \"reason\": \"Newman unknown period\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/staff/budgets/allocations",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "staff", "budgets", "allocations"]
-            }
-          }
-        }
-      ]
-    },
-    {
-      "name": "99 Teardown",
-      "item": [
-        {
-          "name": "Sign out",
+          "name": "Check: no refused order was stored",
           "event": [
             {
               "listen": "test",
@@ -1907,7 +685,68 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('status is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('confirms the sign out', () => pm.expect(pm.response.json().data.message).to.be.a('string'));"
+                  "pm.test('post: still one order', () => pm.expect(pm.response.json().meta.total).to.eql(1));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{newUserToken}}" }],
+            "url": "{{baseUrl}}/api/orders/mine"
+          }
+        },
+        {
+          "name": "Cancel the order",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('status is 200', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{newUserToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"reason\":\"Changed my mind\"}" },
+            "url": "{{baseUrl}}/api/orders/{{orderId}}/cancel"
+          }
+        },
+        {
+          "name": "Check: the money came back",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('post: exactly 520.00 is left', () => pm.expect(pm.response.json().data.available.amountMinor).to.eql(52000));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{newUserToken}}" }],
+            "url": "{{baseUrl}}/api/teacher/budget?year={{orderYear}}&month={{orderMonth}}"
+          }
+        },
+        {
+          "name": "Cancelling twice is refused",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 422', () => pm.response.to.have.status(422));",
+                  "pm.test('error code is INVALID_STATUS_TRANSITION', () => pm.expect(pm.response.json().error.code).to.eql('INVALID_STATUS_TRANSITION'));"
                 ]
               }
             }
@@ -1915,20 +754,155 @@
           "request": {
             "method": "POST",
             "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{teacherToken}}"
-              }
+              { "key": "Authorization", "value": "Bearer {{newUserToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
             ],
-            "url": {
-              "raw": "{{baseUrl}}/api/auth/logout",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "auth", "logout"]
+            "body": { "mode": "raw", "raw": "{\"reason\":\"Again\"}" },
+            "url": "{{baseUrl}}/api/orders/{{orderId}}/cancel"
+          }
+        }
+      ]
+    },
+    {
+      "name": "05 Budget request",
+      "item": [
+        {
+          "name": "Ask for 70.00 more",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 201', () => pm.response.to.have.status(201));",
+                  "pm.environment.set('requestId', String(pm.response.json().data.id));"
+                ]
+              }
             }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{newUserToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"requestType\":\"budget_increase\",\"amountMinor\":7000,\"reason\":\"Guests\"}"
+            },
+            "url": "{{baseUrl}}/api/teacher/budget-requests"
           }
         },
         {
-          "name": "The revoked token no longer works",
+          "name": "A teacher cannot approve it",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 403', () => pm.response.to.have.status(403));",
+                  "pm.test('error code is FORBIDDEN', () => pm.expect(pm.response.json().error.code).to.eql('FORBIDDEN'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{newUserToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"decision\":\"approved\"}" },
+            "url": "{{baseUrl}}/api/staff/budget-requests/{{requestId}}/decision"
+          }
+        },
+        {
+          "name": "Approve it",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('status is 200', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"decision\":\"approved\"}" },
+            "url": "{{baseUrl}}/api/staff/budget-requests/{{requestId}}/decision"
+          }
+        },
+        {
+          "name": "Check: the money arrived this month",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('post: 70.00 was added', () => pm.expect(pm.response.json().data.cashAdded.amountMinor).to.eql(7000));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{newUserToken}}" }],
+            "url": "{{baseUrl}}/api/teacher/budget"
+          }
+        }
+      ]
+    },
+    {
+      "name": "99 Clean up",
+      "item": [
+        {
+          "name": "Delete the location",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('status is 200', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/locations/{{locationId}}"
+          }
+        },
+        {
+          "name": "Deactivate the teacher",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('status is 200', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"isActive\":false}" },
+            "url": "{{baseUrl}}/api/staff/users/{{newUserId}}"
+          }
+        },
+        {
+          "name": "Check: the teacher is signed out",
           "event": [
             {
               "listen": "test",
@@ -1936,24 +910,15 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('status is 401', () => pm.response.to.have.status(401));",
-                  "pm.test('reports unauthorized', () => pm.expect(pm.response.json().error.code).to.eql('UNAUTHORIZED'));"
+                  "pm.test('error code is UNAUTHORIZED', () => pm.expect(pm.response.json().error.code).to.eql('UNAUTHORIZED'));"
                 ]
               }
             }
           ],
           "request": {
             "method": "GET",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{teacherToken}}"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/auth/me",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "auth", "me"]
-            }
+            "header": [{ "key": "Authorization", "value": "Bearer {{newUserToken}}" }],
+            "url": "{{baseUrl}}/api/auth/me"
           }
         }
       ]

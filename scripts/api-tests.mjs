@@ -7,7 +7,7 @@
 //
 // Usage:
 //   npm run test:api              run every phase in order
-//   npm run test:api -- phase5    run one phase
+//   npm run test:api -- phase5    run one phase, or several: phase4 phase5
 //
 // The API must already be running and its database migrated and seeded; the CI
 // job does that before calling this. See docs/development.md.
@@ -49,6 +49,12 @@ const PHASES = [
     label: 'Phase 6 - Staff operations and reporting',
     file: 'phase-6-staff-operations.postman_collection.json',
   },
+  // Last, because it uses up the sign-in attempts of one address on purpose.
+  {
+    id: 'security',
+    label: 'Security - Headers, CORS, bad input and rate limits',
+    file: 'security.postman_collection.json',
+  },
 ];
 
 /**
@@ -62,23 +68,28 @@ const PHASES = [
  */
 const config = {
   baseUrl: process.env['API_BASE_URL'] ?? 'http://localhost:4000',
+  allowedOrigin: process.env['ALLOWED_ORIGIN'] ?? 'http://localhost:5173',
+  // The collections write data, so each one stops unless the API reports
+  // NODE_ENV=test. Set this only for a database that may be thrown away.
+  allowNonTestServer: process.env['ALLOW_NON_TEST_SERVER'] ?? 'false',
 
-  adminEmail: process.env['ADMIN_EMAIL'] ?? 'admin@example.edu',
+  adminEmail: process.env['ADMIN_EMAIL'] ?? 'admin@juniv.edu',
   adminPassword: process.env['ADMIN_PASSWORD'] ?? 'AdminPass123!',
 
-  staffEmail: process.env['STAFF_EMAIL'] ?? 'staff@example.edu',
+  staffEmail: process.env['STAFF_EMAIL'] ?? 'staff@juniv.edu',
   staffPassword: process.env['STAFF_PASSWORD'] ?? 'StaffPass123!',
 
-  teacherEmail: process.env['TEACHER_EMAIL'] ?? 'teacher@example.edu',
+  teacherEmail: process.env['TEACHER_EMAIL'] ?? 'teacher@juniv.edu',
   teacherPassword: process.env['TEACHER_PASSWORD'] ?? 'TeacherPass123!',
 };
 
-const requested = process.argv[2];
-const selected = requested ? PHASES.filter((phase) => phase.id === requested) : PHASES;
+const requested = process.argv.slice(2);
+const unknown = requested.filter((id) => !PHASES.some((phase) => phase.id === id));
+const selected = requested.length ? PHASES.filter((phase) => requested.includes(phase.id)) : PHASES;
 
-if (requested && selected.length === 0) {
+if (unknown.length > 0) {
   console.error(
-    `Unknown phase "${requested}".\n` +
+    `Unknown phase "${unknown.join('", "')}".\n` +
       `Use one of: ${PHASES.map((phase) => phase.id).join(', ')}.`,
   );
   process.exitCode = 1;
@@ -95,10 +106,13 @@ if (requested && selected.length === 0) {
           collection: path.join(COLLECTION_DIR, phase.file),
           environment: ENVIRONMENT,
           envVar,
-          reporters: ['cli', 'json'],
+          reporters: ['cli', 'json', 'junit'],
           // One report per phase, so a failure can be read in isolation and
-          // CI can upload them all.
-          reporter: { json: { export: path.join(REPORT_DIR, `${phase.id}.json`) } },
+          // CI can upload them all. JUnit XML is what test viewers read.
+          reporter: {
+            json: { export: path.join(REPORT_DIR, `${phase.id}.json`) },
+            junit: { export: path.join(REPORT_DIR, `${phase.id}.xml`) },
+          },
           // A request that hangs is a failure, not a reason to wait forever.
           timeoutRequest: 15_000,
         },
@@ -115,9 +129,11 @@ if (requested && selected.length === 0) {
           // A rate-limited run fails every request at once, which looks like a
           // hundred broken assertions rather than one exhausted budget. Name the
           // cause, so the reader is not sent hunting through the report.
-          const rateLimited = summary.run.executions.filter(
-            (execution) => execution.response?.code === 429,
-          );
+          // The security phase provokes 429 on purpose.
+          const rateLimited =
+            phase.id === 'security'
+              ? []
+              : summary.run.executions.filter((execution) => execution.response?.code === 429);
 
           // Failures inside the run, a failed assertion, or a request error all
           // fail the phase, so CI stops on the first bad run rather than
