@@ -1,5 +1,14 @@
-import { createContext, useContext, useEffect, useMemo, useState } from 'react';
-import { Link, NavLink, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import {
+  Link,
+  Navigate,
+  NavLink,
+  Outlet,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+} from 'react-router-dom';
 import {
   AlertCircle,
   ArrowDownRight,
@@ -29,17 +38,25 @@ import {
   X,
 } from 'lucide-react';
 import { api, ApiError } from './api';
+import {
+  BudgetRequestQueuePage,
+  OperationsDashboard,
+  RolePortalShell,
+  StaffOrdersPage,
+  StaffReportsPage,
+  type PortalSession,
+} from './RolePortals';
 import './styles.css';
 
 export interface SessionUser {
   id: number;
   fullName: string;
   email: string;
-  role: string;
+  role: 'TEACHER' | 'STAFF' | 'ADMIN';
+  permissions: string[];
   designation?: string | null;
 }
-interface Session {
-  token: string;
+interface Session extends PortalSession {
   user: SessionUser;
 }
 interface Money {
@@ -174,13 +191,61 @@ function useDashboard() {
 }
 
 function App() {
-  const [session, setSession] = useState<Session | null>(null);
-  const provider = useMemo(() => ({ session, setSession }), [session]);
+  const [restoredSession] = useState<Session | null>(() => readStoredSession());
+  const [session, setCurrentSession] = useState<Session | null>(restoredSession);
+  const [authReady, setAuthReady] = useState(restoredSession === null);
+  const setSession = useCallback((next: Session | null) => {
+    try {
+      if (next) window.sessionStorage.setItem('ju-meal-session', JSON.stringify(next));
+      else window.sessionStorage.removeItem('ju-meal-session');
+    } catch {
+      // The in-memory session remains usable when browser storage is unavailable.
+    }
+    setCurrentSession(next);
+    if (!next) setAuthReady(true);
+  }, []);
+  const provider = useMemo(() => ({ session, setSession }), [session, setSession]);
+
+  useEffect(() => {
+    if (!restoredSession) return;
+    let active = true;
+    api
+      .get<SessionUser>('/auth/me', restoredSession.token)
+      .then((user) => {
+        if (active) setSession({ ...restoredSession, user });
+      })
+      .catch(() => {
+        if (active) setSession(null);
+      })
+      .finally(() => {
+        if (active) setAuthReady(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [restoredSession, setSession]);
+
+  const logout = useCallback(() => {
+    if (!session) return;
+    void api
+      .post('/auth/logout', {}, session.token)
+      .catch(() => undefined)
+      .finally(() => setSession(null));
+  }, [session, setSession]);
+
+  if (!authReady) {
+    return (
+      <SessionContext.Provider value={provider}>
+        <LoadingPage title="Restoring your secure session" />
+      </SessionContext.Provider>
+    );
+  }
+
   return (
     <SessionContext.Provider value={provider}>
       <Routes>
         <Route path="/login" element={<LoginPage />} />
-        {session ? (
+        {session?.user.role === 'TEACHER' && (
           <Route path="/" element={<AppShell />}>
             <Route index element={<DashboardPage />} />
             <Route path="menu" element={<MenuPage orderMode={false} />} />
@@ -189,27 +254,66 @@ function App() {
             <Route path="budget" element={<BudgetPage />} />
             <Route path="support" element={<SupportPage />} />
           </Route>
-        ) : (
-          <Route path="*" element={<RedirectToLogin />} />
         )}
-        <Route path="*" element={<RedirectToHome />} />
+        {session?.user.role === 'STAFF' && (
+          <Route
+            path="/staff"
+            element={<RolePortalShell role="STAFF" session={session} onLogout={logout} />}
+          >
+            <Route index element={<Navigate to="dashboard" replace />} />
+            <Route
+              path="dashboard"
+              element={<OperationsDashboard role="STAFF" session={session} />}
+            />
+            <Route path="orders" element={<StaffOrdersPage role="STAFF" session={session} />} />
+            <Route path="reports" element={<StaffReportsPage role="STAFF" session={session} />} />
+            {session.user.permissions.includes('budgets:decide_requests') && (
+              <Route
+                path="budget-requests"
+                element={<BudgetRequestQueuePage session={session} />}
+              />
+            )}
+          </Route>
+        )}
+        {session?.user.role === 'ADMIN' && (
+          <Route
+            path="/admin"
+            element={<RolePortalShell role="ADMIN" session={session} onLogout={logout} />}
+          >
+            <Route index element={<Navigate to="dashboard" replace />} />
+            <Route
+              path="dashboard"
+              element={<OperationsDashboard role="ADMIN" session={session} />}
+            />
+            <Route path="orders" element={<StaffOrdersPage role="ADMIN" session={session} />} />
+            <Route path="budget-requests" element={<BudgetRequestQueuePage session={session} />} />
+            <Route path="reports" element={<StaffReportsPage role="ADMIN" session={session} />} />
+          </Route>
+        )}
+        <Route
+          path="*"
+          element={<Navigate to={session ? homeForRole(session.user.role) : '/login'} replace />}
+        />
       </Routes>
     </SessionContext.Provider>
   );
 }
 
-function RedirectToLogin() {
-  return <NavigateTo to="/login" />;
+function readStoredSession(): Session | null {
+  try {
+    const serialized = window.sessionStorage.getItem('ju-meal-session');
+    if (!serialized) return null;
+    const value = JSON.parse(serialized) as Session;
+    return value?.token && value?.user ? value : null;
+  } catch {
+    return null;
+  }
 }
-function RedirectToHome() {
-  return <NavigateTo to="/" />;
-}
-function NavigateTo({ to }: { to: string }) {
-  const navigate = useNavigate();
-  useEffect(() => {
-    navigate(to, { replace: true });
-  }, [navigate, to]);
-  return null;
+
+function homeForRole(role: SessionUser['role']) {
+  if (role === 'STAFF') return '/staff/dashboard';
+  if (role === 'ADMIN') return '/admin/dashboard';
+  return '/';
 }
 
 function LoginPage() {
@@ -220,7 +324,7 @@ function LoginPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => {
-    if (session) navigate('/', { replace: true });
+    if (session) navigate(homeForRole(session.user.role), { replace: true });
   }, [session, navigate]);
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -231,12 +335,8 @@ function LoginPage() {
         email,
         password,
       });
-      if (result.user.role !== 'TEACHER')
-        throw new Error(
-          'This portal is for teacher accounts. Please sign in through your staff portal.',
-        );
       setSession({ token: result.accessToken, user: result.user });
-      navigate('/', { replace: true });
+      navigate(homeForRole(result.user.role), { replace: true });
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Sign in failed.');
     } finally {
@@ -256,13 +356,26 @@ function LoginPage() {
           made simple.
         </p>
         <div className="login-note">
-          <ShieldCheck size={18} /> Your account and meal activity stay private.
+          <ShieldCheck size={18} /> One secure sign-in for your JU Meals workspace.
+        </div>
+        <div className="login-workspaces" aria-label="Available workspaces">
+          <span>
+            <UserRound size={15} /> Teacher
+          </span>
+          <span>
+            <Coffee size={15} /> Staff
+          </span>
+          <span>
+            <ShieldCheck size={15} /> Admin
+          </span>
         </div>
       </section>
       <section className="login-card">
-        <div className="eyebrow">TEACHER PORTAL</div>
+        <div className="eyebrow">SECURE JU MEALS ACCESS</div>
         <h1>Welcome back</h1>
-        <p className="muted">Sign in to manage your meals and weekly budget.</p>
+        <p className="muted">
+          Sign in with your teacher, staff or admin account. Your workspace opens automatically.
+        </p>
         <form
           onSubmit={(event) => {
             void submit(event);
@@ -301,7 +414,9 @@ function LoginPage() {
             {busy ? 'Signing in…' : 'Sign in'} <ArrowRight size={17} />
           </button>
         </form>
-        <p className="login-foot">Access is limited to your own teacher account.</p>
+        <p className="login-foot">
+          Your permissions are verified securely from your university account.
+        </p>
       </section>
     </main>
   );

@@ -47,6 +47,7 @@ async function request<T>(
       'INVALID_RESPONSE',
       response.status,
     );
+  if ('meta' in payload) return payload as T;
   return payload.data;
 }
 
