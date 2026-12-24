@@ -32,6 +32,8 @@
 -- schema_migrations is deliberately not truncated. app_settings is listed
 -- because it references users and would be truncated by CASCADE anyway.
 TRUNCATE TABLE
+  delivery_routine,
+  delivery_day_overrides,
   order_status_events,
   order_items,
   budget_ledger,
@@ -62,8 +64,8 @@ INSERT INTO app_settings (key, value, description) VALUES
    'Latest clock time (Dhaka business time) an order may be cancelled. Enforced by the backend.'),
   ('negative_balance_allowed', 'true',
    'Whether a teacher may place orders that push their remaining balance below zero.'),
-  ('max_debt_paisa', '50000',
-   'Maximum permitted outstanding debt in paisa when negative balance is allowed. Zero means no debt permitted.'),
+  ('max_debt_minor', '50000',
+   'Maximum permitted outstanding debt in minor units when negative balance is allowed. Zero means no debt permitted.'),
   ('max_additional_orders', '3',
    'Maximum number of additional orders a teacher may place beyond their balance when debt is allowed. Zero means no additional orders permitted.');
 
@@ -210,7 +212,7 @@ INSERT INTO food_locations (id, name, name_bn, description, is_active) VALUES
 -- Menu items.
 --
 -- All locations share the demo catalogue, but each location charges a slightly
--- different price: 25 paisa (0.25 taka) more per location id, so location 8
+-- different price: 25 minor units (0.25 taka) more per location id, so location 8
 -- costs 1.75 taka more than location 1 for the same dish. Item ids are
 -- (location id - 1) * 18 + item number, so location 1 has ids 1-18, location 2
 -- has 19-36, location 3 has 37-54, location 4 has 55-72, location 5 has 73-90,
@@ -219,14 +221,14 @@ INSERT INTO food_locations (id, name, name_bn, description, is_active) VALUES
 -- A few items are unavailable today so the teacher menu shows that state too.
 -- ---------------------------------------------------------------------------
 INSERT INTO menu_items
-  (id, food_location_id, name, description, category, price_paisa, is_available)
+  (id, food_location_id, name, description, category, price_minor, is_available)
 SELECT
   (l.id - 1) * 18 + t.n,
   l.id,
   t.name,
   t.description,
   t.category,
-  t.price_paisa + (l.id - 1) * 25,
+  t.price_minor + (l.id - 1) * 25,
   CASE
     WHEN l.id = 1 AND t.n IN (15, 17) THEN false  -- no rui/tengra at Radhuni today
     WHEN l.id = 6 AND t.n = 7 THEN false          -- chicken sold out at Chattor
@@ -252,7 +254,7 @@ CROSS JOIN (VALUES
   (16, 'পাঙ্গাশ মাছ',               'Pangash mach',       'মাছ',         5000),
   (17, 'টেংরা মাছ',                 'Tengra mach',        'মাছ',         4000),
   (18, 'ছোট মাছ / গুঁড়া মাছ',      'Choto mach',         'মাছ',         3000)
-) AS t (n, name, description, category, price_paisa)
+) AS t (n, name, description, category, price_minor)
 ORDER BY l.id, t.n;
 
 -- ---------------------------------------------------------------------------
@@ -267,20 +269,20 @@ INSERT INTO budget_periods (id, name, starts_on, ends_on) VALUES
   (2, '2026-W42', '2026-10-12', '2026-10-18'),
   (3, '2026-W43', '2026-10-19', '2026-10-25');
 
-INSERT INTO budget_allocations (teacher_id, budget_period_id, amount_paisa, created_by)
+INSERT INTO budget_allocations (teacher_id, budget_period_id, amount_minor, created_by)
 SELECT t.tid, p.id, 50000, 1
 FROM (VALUES (3), (4), (5)) AS t (tid)
 CROSS JOIN budget_periods p;
 
 INSERT INTO budget_ledger
-  (teacher_id, budget_period_id, year, month, entry_type, amount_paisa, reason, created_by)
-SELECT a.teacher_id, a.budget_period_id, NULL, NULL, 'allocation', a.amount_paisa,
+  (teacher_id, budget_period_id, year, month, entry_type, amount_minor, reason, created_by)
+SELECT a.teacher_id, a.budget_period_id, NULL, NULL, 'allocation', a.amount_minor,
        'Legacy weekly allocation for ' || p.name, 1
 FROM budget_allocations a
 JOIN budget_periods p ON p.id = a.budget_period_id;
 
 INSERT INTO budget_ledger
-  (teacher_id, budget_period_id, year, month, entry_type, amount_paisa, reason, created_by)
+  (teacher_id, budget_period_id, year, month, entry_type, amount_minor, reason, created_by)
 SELECT a.teacher_id, a.budget_period_id, NULL, NULL, 'debit',
        -(30000 + ((a.teacher_id * 7 + a.budget_period_id * 13) % 40) * 250),
        'Legacy weekly orders (migrated)', a.teacher_id
@@ -289,8 +291,8 @@ FROM budget_allocations a;
 -- ---------------------------------------------------------------------------
 -- Monthly allocations for the current Dhaka month and the five before it.
 --
--- Past months allocate 60000 paisa (600 taka); the current month allocates
--- 280000 paisa (2,800 taka). The ramp makes the monthly report look like a
+-- Past months allocate 60000 minor units (600 taka); the current month allocates
+-- 280000 minor units (2,800 taka). The ramp makes the monthly report look like a
 -- system that started small and grew. Three teachers have tailored stories:
 --   id 3  (demo login)  small current budget (30000 = 300 taka), nearly spent
 --   id 6                modest current budget (60000), under-allocated before
@@ -314,7 +316,7 @@ WITH months AS (
        ) AS m
 )
 INSERT INTO budget_monthly_allocations
-  (teacher_id, year, month, allocated_paisa, carried_forward_paisa, created_by)
+  (teacher_id, year, month, allocated_minor, carried_forward_minor, created_by)
 SELECT u.id, months.y, months.mo,
        CASE
          WHEN NOT months.is_current THEN
@@ -330,8 +332,8 @@ WHERE u.role = 'TEACHER'
 ORDER BY u.id, months.y, months.mo;
 
 INSERT INTO budget_ledger
-  (teacher_id, budget_period_id, year, month, entry_type, amount_paisa, reason, created_by, created_at)
-SELECT ma.teacher_id, NULL, ma.year, ma.month, 'allocation', ma.allocated_paisa,
+  (teacher_id, budget_period_id, year, month, entry_type, amount_minor, reason, created_by, created_at)
+SELECT ma.teacher_id, NULL, ma.year, ma.month, 'allocation', ma.allocated_minor,
        'Monthly allocation for ' || ma.year || '-' || lpad(ma.month::text, 2, '0'), 1,
        timezone('UTC', make_date(ma.year, ma.month, 1) + time '10:00')
 FROM budget_monthly_allocations ma;
@@ -349,8 +351,8 @@ WITH v AS (
   SELECT (now() AT TIME ZONE 'Asia/Dhaka')::date AS today
 )
 INSERT INTO orders
-  (id, teacher_id, food_location_id, order_date, status, total_paisa,
-   alternative_item_name, alternative_unit_price_paisa, actual_cost_paisa,
+  (id, teacher_id, food_location_id, order_date, status, total_minor,
+   alternative_item_name, alternative_unit_price_minor, actual_cost_minor,
    delivery_confirmed_at, delivery_confirmed_by, confirmed_at, created_at, cancelled_at)
 SELECT
   r.id, r.teacher_id, r.location_id, v.today + r.day_offset, r.status, r.total,
@@ -389,7 +391,7 @@ CROSS JOIN v;
 -- ---------------------------------------------------------------------------
 INSERT INTO order_items
   (id, order_id, menu_item_id, item_name_snapshot,
-   unit_price_paisa_snapshot, quantity, line_total_paisa, status)
+   unit_price_minor_snapshot, quantity, line_total_minor, status)
 VALUES
   (1,  1,  7, 'মুরগির মাংস (ডাল)',  5000, 1, 5000, 'PENDING'),
   (2,  1,  4, 'ঘন ডাল',              1500, 1, 1500, 'PENDING'),
@@ -422,7 +424,7 @@ VALUES
 -- Each entry is stamped with the moment of the event it records.
 -- ---------------------------------------------------------------------------
 INSERT INTO budget_ledger
-  (teacher_id, budget_period_id, year, month, entry_type, amount_paisa, order_id, reason, created_by, created_at)
+  (teacher_id, budget_period_id, year, month, entry_type, amount_minor, order_id, reason, created_by, created_at)
 SELECT o.teacher_id, NULL,
        EXTRACT(YEAR FROM o.order_date)::int, EXTRACT(MONTH FROM o.order_date)::int,
        x.entry_type, x.amount, o.id, x.reason, x.created_by,
@@ -453,8 +455,8 @@ FROM (VALUES
 JOIN orders o ON o.id = x.order_id;
 
 -- Order 4 was delivered costlier than estimated. Reconciliation mirrors the
--- app: total_paisa moves to the actual cost and the difference is debited.
-UPDATE orders SET total_paisa = actual_cost_paisa WHERE id = 4;
+-- app: total_minor moves to the actual cost and the difference is debited.
+UPDATE orders SET total_minor = actual_cost_minor WHERE id = 4;
 
 -- ---------------------------------------------------------------------------
 -- Status history for the hand-written orders.
@@ -539,7 +541,7 @@ SELECT u.id AS teacher_id,
        l.id AS food_location_id,
        d.order_date,
        mi.id AS menu_item_id,
-       mi.price_paisa AS unit_price,
+       mi.price_minor AS unit_price,
        1 + ((EXTRACT(DAY FROM d.order_date)::int + u.id) % 2) AS quantity
 FROM users u
 CROSS JOIN days d
@@ -554,7 +556,7 @@ WHERE u.role = 'TEACHER'
   AND (EXTRACT(DAY FROM d.order_date)::int + u.id) % 7 <> 3;
 
 INSERT INTO orders
-  (teacher_id, food_location_id, order_date, status, total_paisa,
+  (teacher_id, food_location_id, order_date, status, total_minor,
    delivery_confirmed_at, delivery_confirmed_by, confirmed_at, created_at)
 SELECT g.teacher_id, g.food_location_id, g.order_date, 'DELIVERED',
        g.unit_price * g.quantity,
@@ -566,7 +568,7 @@ FROM seed_gen g;
 
 INSERT INTO order_items
   (order_id, menu_item_id, item_name_snapshot,
-   unit_price_paisa_snapshot, quantity, line_total_paisa, status)
+   unit_price_minor_snapshot, quantity, line_total_minor, status)
 SELECT o.id, g.menu_item_id, mi.name, g.unit_price, g.quantity,
        g.unit_price * g.quantity, 'DELIVERED'
 FROM seed_gen g
@@ -575,10 +577,10 @@ JOIN orders o
 JOIN menu_items mi ON mi.id = g.menu_item_id;
 
 INSERT INTO budget_ledger
-  (teacher_id, budget_period_id, year, month, entry_type, amount_paisa, order_id, reason, created_by, created_at)
+  (teacher_id, budget_period_id, year, month, entry_type, amount_minor, order_id, reason, created_by, created_at)
 SELECT o.teacher_id, NULL,
        EXTRACT(YEAR FROM o.order_date)::int, EXTRACT(MONTH FROM o.order_date)::int,
-       'debit', -o.total_paisa, o.id, 'Order on ' || o.order_date::text, o.teacher_id,
+       'debit', -o.total_minor, o.id, 'Order on ' || o.order_date::text, o.teacher_id,
        o.created_at
 FROM seed_gen g
 JOIN orders o
@@ -601,14 +603,14 @@ JOIN orders o
 -- ---------------------------------------------------------------------------
 -- Budget requests: a mix of pending, approved and rejected, so both the
 -- teacher submission list and the admin inbox have something to show.
--- Approving a budget_increase books an adjustment to the current month;
+-- Approving a budget_increase adds cash to the current month;
 -- approving a debt_allowance raises the teacher's allowance.
 -- ---------------------------------------------------------------------------
 WITH v AS (
   SELECT (now() AT TIME ZONE 'Asia/Dhaka')::date AS today
 )
 INSERT INTO budget_requests
-  (id, teacher_id, request_type, amount_paisa, reason, status, decided_by, decided_at, created_at)
+  (id, teacher_id, request_type, amount_minor, reason, status, decided_by, decided_at, created_at)
 SELECT r.id, r.teacher_id, r.request_type, r.amount, r.reason, r.status, r.decided_by,
        CASE WHEN r.decided_by IS NULL THEN NULL
             ELSE timezone('UTC', v.today + r.decided_day + r.decided_time) END,
@@ -623,11 +625,11 @@ FROM (VALUES
        created_day, created_time, decided_day, decided_time)
 CROSS JOIN v;
 
-UPDATE users SET debt_allowance_paisa = 20000 WHERE id = 6;
+UPDATE users SET debt_allowance_minor = 20000 WHERE id = 6;
 
 INSERT INTO budget_ledger
-  (teacher_id, budget_period_id, year, month, entry_type, amount_paisa, reason, created_by)
-SELECT br.teacher_id, NULL, v.y, v.mo, 'adjustment', br.amount_paisa,
+  (teacher_id, budget_period_id, year, month, entry_type, amount_minor, reason, created_by)
+SELECT br.teacher_id, NULL, v.y, v.mo, 'topup', br.amount_minor,
        'Budget request #' || br.id || ' approved', 1
 FROM budget_requests br
 CROSS JOIN (
@@ -637,30 +639,38 @@ CROSS JOIN (
 WHERE br.status = 'approved' AND br.request_type = 'budget_increase';
 
 -- ---------------------------------------------------------------------------
+-- Delivery routine: the demo staff member works Sunday to Thursday. The routine
+-- starts well in the past, so the older orders have somebody on duty too.
+-- ---------------------------------------------------------------------------
+INSERT INTO delivery_routine (weekday, staff_id, effective_from, created_by)
+SELECT d, 2, (now() AT TIME ZONE 'Asia/Dhaka')::date - 365, 1
+FROM generate_series(0, 4) AS d;
+
+-- ---------------------------------------------------------------------------
 -- Balance alignment.
 --
 -- The generated history leaves most teachers with a healthy balance. Three
 -- teachers are aligned to specific demonstration states via a single admin
 -- adjustment each (computed from the current totals, so this stays exact
 -- regardless of how the generated history sums up):
---   id 3  ->  5000 paisa (50 taka): the low-balance warning shows, yet new
+--   id 3  ->  5000 minor units (50 taka): the low-balance warning shows, yet new
 --             orders still fit inside the debt policy.
---   id 6  -> -45000 paisa (-450 taka): inside the 500 taka debt cap, with the
+--   id 6  -> -45000 minor units (-450 taka): inside the 500 taka debt cap, with the
 --             approved 20000 allowance giving extra headroom.
---   id 17 -> -30000 paisa (-300 taka): the debt warning shows; the debt-order
+--   id 17 -> -30000 minor units (-300 taka): the debt warning shows; the debt-order
 --             cap has already been reached, so further debt orders are refused.
 -- ---------------------------------------------------------------------------
 WITH targets AS (
   SELECT * FROM (VALUES (3, 5000), (6, -45000), (17, -30000)) AS t(id, target)
 )
 INSERT INTO budget_ledger
-  (teacher_id, budget_period_id, year, month, entry_type, amount_paisa, reason, created_by)
+  (teacher_id, budget_period_id, year, month, entry_type, amount_minor, reason, created_by)
 SELECT targets.id, NULL, v.y, v.mo, 'adjustment',
        targets.target
-         - COALESCE((SELECT SUM(a.allocated_paisa)
+         - COALESCE((SELECT SUM(a.allocated_minor)
                        FROM budget_monthly_allocations a
                       WHERE a.teacher_id = targets.id), 0)
-         - COALESCE((SELECT SUM(l.amount_paisa)
+         - COALESCE((SELECT SUM(l.amount_minor)
                        FROM budget_ledger l
                       WHERE l.teacher_id = targets.id
                         AND l.entry_type <> 'allocation'
@@ -682,11 +692,11 @@ VALUES
   (1, 'user.created', 'user', 1, '{"role":"ADMIN","source":"seed"}'),
   (1, 'user.created', 'user', 2, '{"role":"STAFF","source":"seed"}'),
   (1, 'budget.request.decided', 'budget_request', 1,
-   '{"decision":"approved","type":"budget_increase","amountPaisa":20000,"source":"seed"}'),
+   '{"decision":"approved","type":"budget_increase","amountMinor":20000,"source":"seed"}'),
   (1, 'budget.request.decided', 'budget_request', 2,
-   '{"decision":"rejected","type":"debt_allowance","amountPaisa":30000,"source":"seed"}'),
+   '{"decision":"rejected","type":"debt_allowance","amountMinor":30000,"source":"seed"}'),
   (1, 'budget.request.decided', 'budget_request', 5,
-   '{"decision":"approved","type":"debt_allowance","amountPaisa":20000,"source":"seed"}'),
+   '{"decision":"approved","type":"debt_allowance","amountMinor":20000,"source":"seed"}'),
   (1, 'budget.monthly.adjusted', 'budget_ledger', NULL,
    '{"teachers":[3,6,17],"reason":"legacy migration correction","source":"seed"}');
 
@@ -709,7 +719,7 @@ VALUES
 -- English only (Bangla goes into name_bn, which is optional). This block adds
 -- the four vendors that are not part of the original demo set — menus follow
 -- the same generated-catalogue scheme, "(location id - 1) * 18 + item number,
--- price + (location id - 1) * 25 paisa" — and deactivates every vendor outside
+-- price + (location id - 1) * 25 minor units" — and deactivates every vendor outside
 -- the canonical list.
 -- ---------------------------------------------------------------------------
 INSERT INTO food_locations (id, name, name_bn, description, is_active) VALUES
@@ -721,18 +731,18 @@ INSERT INTO food_locations (id, name, name_bn, description, is_active) VALUES
 -- Menus for the four new vendors, derived from the base catalogue (location 1
 -- carries the un-offset base prices).
 INSERT INTO menu_items
-  (id, food_location_id, name, description, category, price_paisa, is_available)
+  (id, food_location_id, name, description, category, price_minor, is_available)
 SELECT
   (l.id - 1) * 18 + src.n,
   l.id,
   src.name,
   src.description,
   src.category,
-  src.price_paisa + (l.id - 1) * 25,
+  src.price_minor + (l.id - 1) * 25,
   true
 FROM food_locations l
 CROSS JOIN (
-  SELECT id AS n, name, description, category, price_paisa
+  SELECT id AS n, name, description, category, price_minor
   FROM menu_items
   WHERE food_location_id = 1
 ) src

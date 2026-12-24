@@ -129,6 +129,19 @@ async function readApplied(client: Client): Promise<Map<string, string>> {
 }
 
 /**
+ * Checksums that are known to differ from the file and are accepted anyway.
+ *
+ * The shared database was built from an earlier copy of 0001 that is not in the
+ * git history. Its schema was compared with the current file: only the column
+ * and the default that 0003 adds were missing. Listing that one checksum keeps
+ * drift detection strict for every other file and every other database. Never
+ * add an entry without making the same comparison.
+ */
+const ACCEPTED_CHECKSUMS: Readonly<Record<string, readonly string[]>> = {
+  '0001_single_schema': ['9e71bc89cde05f02706bf8ed40e06bd4686454b3e5778cfa84fb13c57a939fa4'],
+};
+
+/**
  * Detect an already-applied migration whose file has since been edited.
  *
  * This is the single most valuable check in the runner. Without it, a developer
@@ -142,7 +155,11 @@ function findDrift(
   return migrations
     .filter((migration) => applied.has(migration.name))
     .map((migration) => ({ migration, existingChecksum: applied.get(migration.name) ?? '' }))
-    .find(({ migration, existingChecksum }) => existingChecksum !== migration.checksum);
+    .find(
+      ({ migration, existingChecksum }) =>
+        existingChecksum !== migration.checksum &&
+        !ACCEPTED_CHECKSUMS[migration.name]?.includes(existingChecksum),
+    );
 }
 
 export class MigrationDriftError extends Error {
@@ -240,7 +257,10 @@ export async function readStatus(
     if (checksum === undefined) {
       return { filename: migration.filename, state: 'pending' };
     }
-    if (checksum !== migration.checksum) {
+    if (
+      checksum !== migration.checksum &&
+      !ACCEPTED_CHECKSUMS[migration.name]?.includes(checksum)
+    ) {
       return { filename: migration.filename, state: 'modified' };
     }
     return { filename: migration.filename, state: 'applied' };
