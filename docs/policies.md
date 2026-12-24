@@ -10,17 +10,14 @@ not yet decided, and the questions that remain open.
 
 These decisions are settled. Code and interface both enforce them.
 
-### P1 — Ordering cutoff
+### P1 — Deadlines
 
-- The daily ordering cutoff is **12:00 PM `Asia/Dhaka`**.
-- The cutoff is enforced by the **backend**. A request that arrives after the
-  cutoff is rejected even if the browser thought ordering was still open.
-- After the cutoff, a teacher cannot create, modify, or cancel an order for that
-  date.
-- The cutoff time is stored in `app_settings` and is changeable without a code
-  change.
-- Ordering for a specific date can be disabled by staff for a holiday or a
-  vendor closure.
+- An order is for one date and must be placed before the **order deadline** of
+  that date. The page orders for today. It may be cancelled until the
+  **cancellation deadline**, which is never earlier.
+- Both are set by an administrator in the policy settings, in `Asia/Dhaka` time.
+- The **backend** enforces them. A late request is rejected even if the browser
+  thought ordering was still open.
 
 ### P2 — Orders per day
 
@@ -30,57 +27,64 @@ These decisions are settled. Code and interface both enforce them.
 - This keeps each order attributable to a single vendor, which is what makes the
   collection sheet and the vendor handover unambiguous.
 
-### P3 — Cancellation and refund
+### P3 — Cancellation, delivery and refund
 
-- A teacher may **cancel their own order before the cutoff**.
-- Cancellation before the cutoff **refunds the full amount** to the budget for
-  that period and writes a matching ledger entry.
-- **After the cutoff only staff may cancel**, and only a staff account holding
-  the cancellation permission. The cancellation requires a reason, and the actor,
-  timestamp, and reason are recorded.
+- A teacher may **cancel their own order** until the cancellation deadline.
+  After it, only staff or an administrator may, with a reason.
+- Cancelling **refunds the full amount** in the month the order belongs to.
+- Only orders that have not been collected can be cancelled.
+- An order goes `CONFIRMED → COLLECTED → DELIVERED`. Staff enter the real cost on
+  delivery, and can correct it afterwards with a reason. The difference is taken
+  from, or returned to, the teacher's balance.
 - A cancelled order is retained for reporting. It is never deleted.
 
 ### P4 — Budget
 
-- Budget is organised into **periods**. The default is one period per calendar
-  week; the schema also supports other period lengths.
-- A teacher has at most **one allocation per period**. A repeat allocation from
-  the same actor is rejected; a change must be recorded as an explicit
-  adjustment with a reason.
-- **Unused funds do not roll over** to the next period. This is the current
-  default and is configurable in `app_settings`.
-- The budget **ledger is the source of truth**. Balances are computed from it.
-  No code path overwrites a balance.
-- Every allocation, debit, refund, and adjustment produces a ledger row.
+- Budgets are **monthly**. Teachers **pay in advance**; an administrator allocates
+  the money at the start of the month and adds cash paid in later.
+- A teacher has at most **one allocation per month**. Later changes are cash
+  added or a correction with a reason.
+- **What is left at the end of a month is credited to the next one. What was
+  overspent is taken off the next one.** Both happen by themselves.
+- A month that is over cannot be changed. Corrections go in the current month.
+- An administrator decides whether a balance may go below zero, by how much, and
+  for how many orders. `0` means none. One teacher can be allowed more.
+- The budget **ledger is the source of truth**. Balances are computed from it, and
+  every allocation, cash payment, debit, refund and correction is a row in it.
 
 ### P5 — Roles
 
-Three roles exist.
+An account has exactly one role, and an email address belongs to exactly one
+account. Two people may share a name; the administrator is warned.
 
-| Role      | Purpose                                                                            |
-| --------- | ---------------------------------------------------------------------------------- |
-| `TEACHER` | Orders meals for themselves and views their own budget and history                 |
-| `STAFF`   | Views all orders, runs collection and delivery, prints collection sheets           |
-| `ADMIN`   | Full access, including user management, budget allocation, and menu administration |
+|                                                   | `TEACHER`   | `STAFF` | `ADMIN` |
+| ------------------------------------------------- | ----------- | ------- | ------- |
+| Order meals, see own orders and budget            | Yes         | —       | —       |
+| Delivery routine                                  | View        | View    | Edit    |
+| Orders: collect, deliver, correct the cost, print | —           | Yes     | Yes     |
+| Daily operations and daily report                 | —           | Yes     | Yes     |
+| Monthly reports                                   | —           | —       | Yes     |
+| Monthly budget                                    | Own         | View    | Edit    |
+| Food locations                                    | Active ones | View    | Edit    |
+| Menus and prices                                  | View        | Edit    | Edit    |
+| Users and policy settings                         | —           | —       | Yes     |
 
-Role grants broad access. **Permissions** grant specific capabilities, so a
-`STAFF` account can be limited to collection work without being able to allocate
-budgets or edit menus. Least privilege is the default.
+### P6 — Accounts and access
 
-### P6 — Authorisation boundary
-
-- A teacher may only read and modify **their own** orders and budget records. A
-  request that names another teacher's id is rejected, not silently ignored.
-- Staff-only endpoints reject teacher accounts.
-- Menu and budget administration is permission-gated on the server. Hiding a
-  control in the user interface is not access control.
-- Staff with `users:manage` may only activate or deactivate teacher accounts;
-  role and permission changes are administrator-only. Every account change
-  revokes active sessions, and the last active administrator cannot be removed.
+- The server checks the role on every request. Hiding a control in the user
+  interface is not access control.
+- A teacher may only read and change **their own** orders and budget. A request
+  that names another teacher is rejected, not silently ignored.
+- Somebody whose password was chosen by an administrator must replace it before
+  doing anything else.
+- Changing a password or email address, or deactivating an account, ends that
+  account's sessions.
+- An account with history cannot be deleted, only deactivated. The last active
+  administrator can be neither deleted nor deactivated.
 
 ### P7 — Prices and history
 
-- Prices are stored as **integer paisa**. Floating-point arithmetic is never
+- Prices are stored as **whole minor units**. Floating-point arithmetic is never
   used for money.
 - The **server** calculates order totals, using current database prices. The
   client-supplied total is ignored even if present.
@@ -92,50 +96,38 @@ budgets or edit menus. Least privilege is the default.
 - Locations and menu items are **soft deactivated** (`is_active = false`). They
   are never hard-deleted, because historical orders reference them.
 - Orders, order items, ledger entries, and audit rows are **never deleted**.
-- Deleting financial or audit records is not a supported operation at any
-  permission level.
+- Deleting financial or audit records is not a supported operation for any
+  role.
+
+### P9 — Delivery routine
+
+- An administrator decides which staff member delivers on which weekday, and may
+  change a single date. Everybody signed in can see the routine.
+- Changing the week applies from today. Days that have passed stay as they were.
+- The routine is information: any staff member can collect and deliver.
 
 ## Assumptions pending department confirmation
 
-Each of these is implemented as a configurable default so the rule can be changed
-without a schema migration.
-
-| #   | Assumption                                                       | Default                            | Configurable                                                                                 |
-| --- | ---------------------------------------------------------------- | ---------------------------------- | -------------------------------------------------------------------------------------------- |
-| A1  | Weekly budget is a single fixed amount for all teachers          | ৳700 per week                      | Yes, per teacher via allocation                                                              |
-| A2  | Unspent budget does not roll over                                | No rollover                        | `app_settings`; enabled rollover credits positive prior-period balances into the next period |
-| A3  | "Cafeteria" and "Central Cafeteria" are the same vendor          | One location                       | Seed data; splittable                                                                        |
-| A4  | One allocation covers the whole period                           | Whole period                       | Yes                                                                                          |
-| A5  | Orders may be cancelled any time before 12:00 PM                 | Yes                                | `app_settings`                                                                               |
-| A6  | Only weekday lunches are collected                               | No weekend or holiday handling yet | Ordering can be disabled per date                                                            |
-| A7  | Teachers are created by an admin, not self-registered            | Admin-created                      | Public registration in dev/test only                                                         |
-| A8  | A teacher may order from any location, not one assigned location | Any location                       | Not yet enforced                                                                             |
+| #   | Assumption                                                            | Can be changed                     |
+| --- | --------------------------------------------------------------------- | ---------------------------------- |
+| A1  | "Cafeteria" and "Central Cafeteria" are the same vendor               | Food locations                     |
+| A2  | There is no weekend or holiday calendar; every day can be ordered for | Deactivate the locations meanwhile |
+| A3  | Outside production a teacher may register without an administrator    | `NODE_ENV=production` turns it off |
+| A4  | A teacher may order from any active location                          | Not configurable                   |
+| A5  | Staff may edit menus and prices                                       | Not configurable                   |
 
 ## Open questions for the department
 
 These need a decision from the department. Each one is recorded here so it is not
 silently resolved in code.
 
-1. **Budget amount.** What is the approved weekly budget, and can it differ per
-   teacher?
-2. **Rollover.** If a teacher does not spend the full weekly budget, does it
-   carry forward, expire, or accumulate as a credit?
-3. **Cutoff exceptions.** If the department observes a holiday on a working day,
-   should ordering be disabled for that date, or should the cutoff move?
-4. **Post-cutoff changes.** Is there any case where a teacher may change an
-   order after 12:00 PM? If so, who authorises it?
-5. **Staff permissions.** Which named staff may allocate budgets, edit menus,
-   and authorise refunds? Should these be separate accounts?
-6. **Account creation.** Should teachers set their own password through a
-   activation link, or should an administrator create their account?
-7. **Authentication.** Should institutional single sign-on replace passwords for
-   staff?
-8. **Data retention.** How long should teacher order and financial records be
-   retained, and who may access them?
-9. **Restaurant closure.** How does the system learn that a vendor is closed for
-   a day?
-10. **Price history.** Should a staff member be able to see the price of an item
-    at any past date, rather than only the current price?
+1. **Holidays.** If the department observes a holiday on a working day, should an
+   administrator be able to close ordering for that date from the screen?
+2. **Leaving teachers.** Should the balance of a teacher who leaves be paid back,
+   and how should that be recorded?
+3. **Authentication.** Should institutional single sign-on replace passwords?
+4. **Data retention.** How long should order and financial records be kept?
+5. **Price history.** Should staff see the price of an item at any past date?
 
 ## Change control
 

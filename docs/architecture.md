@@ -30,7 +30,7 @@ Stack, structure, conventions, and the reasoning behind them.
 ├─ server/                  Backend
 │  └─ src/
 │     ├─ routes/            URL to controller mapping
-│     ├─ middleware/        auth, role, permission, error handling
+│     ├─ middleware/        auth, role, error handling
 │     ├─ controllers/       HTTP layer only
 │     ├─ services/          business rules, transaction boundaries
 │     ├─ models/            SQL and persistence
@@ -63,7 +63,7 @@ Stack, structure, conventions, and the reasoning behind them.
        Express application (server/)
   +-------------------------------------------------+
   | routes       URL to controller mapping            |
-  | middleware   auth, role, permission, errors       |
+  | middleware   auth, role, errors                   |
   | controllers  parse, delegate, choose status code  |
   | services     cutoff, budget, transactions        |
   | models       SQL and persistence                  |
@@ -108,12 +108,12 @@ place.
 
 ## Conventions
 
-**Money.** Always integer paisa, stored and computed in `bigint`. One taka is
-100 paisa, so ৳150 is `15000`. Floating point is never used for money. The API
-returns both `amountPaisa` (authoritative) and `amountFormatted` (display), and
+**Money.** Always whole minor units, stored and computed in `bigint`. One taka is
+100 minor units, so ৳150 is `15000`. Floating point is never used for money. The API
+returns both `amountMinor` (authoritative) and `amountFormatted` (display), and
 clients never compute money from the formatted string. Because `node-postgres`
 returns int8 as a string, a type parser in `src/db/int8.ts` converts it at the
-driver boundary so `amountPaisa` really is a number.
+driver boundary so `amountMinor` really is a number.
 
 **Time.** Timestamps are `timestamptz` written in UTC. `orders.order_date` is a
 `date` holding the `Asia/Dhaka` calendar day, not a timestamp. The cutoff is
@@ -128,16 +128,17 @@ UTC.
 
 Login returns a JWT in the response body; clients send it as
 `Authorization: Bearer <token>`. Claims are `sub`, `role`, `permissions`,
-`tokenVersion`, `iat`, `exp`, `jti`, with a 15-minute lifetime.
+`tokenVersion`, `iat`, `exp`, `jti`, with a lifetime of 12 hours
+by default (`JWT_EXPIRES_IN_MINUTES`).
 
 `users.token_version` is embedded in every token. Incrementing it revokes all
 of that user's tokens at once, which is how logout-all and password-change
 revocation work without a blacklist.
 
-Roles are `TEACHER`, `STAFF`, `ADMIN`. Role grants broad access; permissions
-grant specific capabilities, so a `STAFF` account can be limited to collection
-work without being able to allocate budgets. Permissions are enforced on the
-server — hiding a button is not access control.
+Roles are `TEACHER`, `STAFF`, `ADMIN`, and access depends on the role alone; the
+table is in [policies.md](policies.md). It is enforced on the server — hiding a
+button is not access control. The `permissions` claim and column are left over
+from an earlier design and always empty.
 
 ## Security trade-off
 

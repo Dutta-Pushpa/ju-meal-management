@@ -27,7 +27,7 @@ endpoint.
 
 | Field             | Type      | Meaning                                          |
 | ----------------- | --------- | ------------------------------------------------ |
-| `amountPaisa`     | `integer` | The authoritative value. Use this for arithmetic |
+| `amountMinor`     | `integer` | The authoritative value. Use this for arithmetic |
 | `amountFormatted` | `string`  | Display only, for example `৳150.00`              |
 
 Clients must never compute money from `amountFormatted`.
@@ -87,24 +87,27 @@ never included.
 
 ### Defined error codes
 
-| Code                           | Status | Meaning                                                                 |
-| ------------------------------ | ------ | ----------------------------------------------------------------------- |
-| `VALIDATION_ERROR`             | 400    | Request failed schema validation                                        |
-| `UNAUTHORIZED`                 | 401    | No token, or the token is invalid or expired                            |
-| `FORBIDDEN`                    | 403    | Role or permission does not allow this action                           |
-| `NOT_FOUND`                    | 404    | Resource does not exist or is not visible to the caller                 |
-| `EMAIL_ALREADY_EXISTS`         | 409    | Registration or update used an existing email                           |
-| `LOCATION_ALREADY_EXISTS`      | 409    | A location with that name already exists                                |
-| `LOCATION_HAS_ACTIVE_ORDERS`   | 409    | The location has orders in the current period and cannot be deactivated |
-| `DUPLICATE_ALLOCATION`         | 409    | The teacher already has an allocation for this calendar month           |
-| `BUDGET_PERIOD_ALREADY_EXISTS` | 409    | The period name is already used or its dates overlap another period     |
-| `ORDERING_CLOSED`              | 422    | The cutoff for this date has passed                                     |
-| `ITEM_UNAVAILABLE`             | 422    | A requested item is inactive or unavailable                             |
-| `MIXED_LOCATIONS`              | 422    | An order contained items from more than one location                    |
-| `BUDGET_INSUFFICIENT`          | 422    | Order total exceeds the available balance                               |
-| `INVALID_STATUS_TRANSITION`    | 422    | The requested status change is not allowed from the current status      |
-| `CUTOFF_PASSED`                | 422    | Modification attempted after the cutoff                                 |
-| `RATE_LIMITED`                 | 429    | Too many requests                                                       |
+| Code                           | Status | Meaning                                                               |
+| ------------------------------ | ------ | --------------------------------------------------------------------- |
+| `VALIDATION_ERROR`             | 400    | Request failed schema validation                                      |
+| `UNAUTHORIZED`                 | 401    | No token, or the token is invalid or expired                          |
+| `FORBIDDEN`                    | 403    | The role does not allow this action                                   |
+| `PASSWORD_CHANGE_REQUIRED`     | 403    | An administrator chose the password; the user must replace it first   |
+| `NOT_FOUND`                    | 404    | Resource does not exist or is not visible to the caller               |
+| `EMAIL_ALREADY_EXISTS`         | 409    | Registration or update used an existing email                         |
+| `LOCATION_ALREADY_EXISTS`      | 409    | A location with that name already exists                              |
+| `LOCATION_HAS_ACTIVE_ORDERS`   | 409    | The location has undelivered orders for today or later                |
+| `DUPLICATE_ALLOCATION`         | 409    | The teacher already has an allocation for this calendar month         |
+| `REQUEST_ALREADY_PENDING`      | 409    | The teacher already has a request of this type waiting for a decision |
+| `BUDGET_PERIOD_ALREADY_EXISTS` | 409    | The period name is already used or its dates overlap another period   |
+| `ORDERING_CLOSED`              | 422    | The cutoff for this date has passed                                   |
+| `ITEM_UNAVAILABLE`             | 422    | A requested item is inactive or unavailable                           |
+| `MIXED_LOCATIONS`              | 422    | An order contained items from more than one location                  |
+| `BUDGET_INSUFFICIENT`          | 422    | Order total exceeds the available balance                             |
+| `BALANCE_WOULD_BE_NEGATIVE`    | 422    | A correction would push the balance below zero and was not confirmed  |
+| `INVALID_STATUS_TRANSITION`    | 422    | The requested status change is not allowed from the current status    |
+| `CUTOFF_PASSED`                | 422    | Modification attempted after the cutoff                               |
+| `RATE_LIMITED`                 | 429    | Too many requests                                                     |
 
 Returning `404` rather than `403` for a resource belonging to another teacher
 prevents an authenticated user from probing for the existence of other
@@ -114,11 +117,16 @@ teachers' records.
 
 ### `POST /api/auth/register`
 
-Creates a user. Open registration is enabled only in the development and test
-profiles. In production this endpoint requires `ADMIN`, or `STAFF` with the
-`users:create` permission. Staff may create teacher accounts only.
+Creates a user. One email address belongs to one account, and one account has
+one role.
 
-**Auth:** none in dev/test; `ADMIN` or `STAFF` with `users:create` in production.
+**Auth:** an `ADMIN` token creates any account. Outside production a visitor may
+also register: a `TEACHER` freely, `STAFF` and `ADMIN` only with `adminKey`
+matching the server's `ADMIN_KEY`. In production only an `ADMIN` may call this.
+
+An account an administrator creates starts with `mustChangePassword: true`: until
+the person replaces the password, every other endpoint answers
+`403 PASSWORD_CHANGE_REQUIRED`.
 
 Request:
 
@@ -153,7 +161,8 @@ Validation: `email` must be a valid address and must not already exist, checked
 case-insensitively. `password` must be at least 12 characters and at most 72 UTF-8 bytes. bcrypt
 truncates anything longer, so the byte limit is enforced rather than silently
 accepted. `role` must be
-one of the three defined roles.
+one of the three defined roles. `designation` is optional text of at most 200
+characters, such as `"Associate Professor"`.
 
 `409 EMAIL_ALREADY_EXISTS` if the email is taken.
 
@@ -197,6 +206,13 @@ enumeration. Rate limited per IP and per email.
 Revokes the current session and records the logout. `200` with an empty data
 object.
 
+### `POST /api/auth/password`
+
+**Auth:** bearer. Body: `{ "currentPassword": "...", "newPassword": "..." }`.
+
+Changes the caller's own password, ends their other sessions and returns a new
+session in the same shape as login. Rate limited per user.
+
 ### `GET /api/auth/me`
 
 **Auth:** bearer.
@@ -224,19 +240,26 @@ must supply `teacherId` to view a teacher's budget.
   "data": {
     "year": 2026,
     "month": 10,
-    "period": { "id": "2026-10", "name": "October 2026", "startsOn": "2026-10-01", "endsOn": "2026-10-31" },
+    "period": {
+      "id": "2026-10",
+      "name": "October 2026",
+      "startsOn": "2026-10-01",
+      "endsOn": "2026-10-31"
+    },
     "hasAllocation": true,
-    "allocated": { "amountPaisa": 70000, "amountFormatted": "৳700.00" },
-    "adjusted": { "amountPaisa": 3000, "amountFormatted": "৳30.00" },
-    "carryForward": { "amountPaisa": 12000, "amountFormatted": "৳120.00" },
-    "spent": { "amountPaisa": 45000, "amountFormatted": "৳450.00" },
-    "refunded": { "amountPaisa": 5000, "amountFormatted": "৳50.00" },
-    "available": { "amountPaisa": 45000, "amountFormatted": "৳450.00" }
+    "allocated": { "amountMinor": 70000, "amountFormatted": "৳700.00" },
+    "cashAdded": { "amountMinor": 3000, "amountFormatted": "৳30.00" },
+    "adjusted": { "amountMinor": 0, "amountFormatted": "৳0.00" },
+    "carryForward": { "amountMinor": 12000, "amountFormatted": "৳120.00" },
+    "spent": { "amountMinor": 45000, "amountFormatted": "৳450.00" },
+    "refunded": { "amountMinor": 5000, "amountFormatted": "৳50.00" },
+    "available": { "amountMinor": 45000, "amountFormatted": "৳450.00" },
+    "debtAllowance": { "amountMinor": 0, "amountFormatted": "৳0.00" }
   }
 }
 ```
 
-`available = allocated + adjusted + carryForward − spent + refunded`. The
+`available = carryForward + allocated + cashAdded + adjusted − spent + refunded`. The
 carry-forward is computed from earlier months' ledger activity (positive
 remaining balances roll into the month; a negative remaining balance rolls in
 as a negative carry-forward). It is computed, never read from a stored column.
@@ -259,9 +282,10 @@ their own identity. The response includes `meta.total`, `meta.page`, and
 
 **Auth:** any authenticated role; the request belongs to the signed-in user.
 
-Body: `{ "requestType": "budget_increase" | "debt_allowance", "amountPaisa": <positive integer>, "reason": "<text>" }`.
+Body: `{ "requestType": "budget_increase" | "debt_allowance", "amountMinor": <positive integer>, "reason": "<text>" }`.
 Creates a pending budget request for an administrator to review. Returns `201`
-with the created request.
+with the created request, or `409 REQUEST_ALREADY_PENDING` while an earlier
+request of the same type is undecided.
 
 ### `GET /api/teacher/budget-requests?page=1&perPage=20&status=pending`
 
@@ -313,7 +337,8 @@ Single location. `404` if it does not exist or is inactive.
 
 ### `POST /api/locations`
 
-**Auth:** `ADMIN`, or `STAFF` with the `locations:manage` permission.
+**Auth:** `ADMIN`. Staff may read every location, including inactive ones, at
+`GET /api/locations/manage/all`, but cannot change them.
 
 ```json
 { "name": "Tasty Treat", "nameBn": "টেস্টি ট্রিট", "description": "Bakery and fast food" }
@@ -335,11 +360,10 @@ absent field is left untouched. Sending `"nameBn": null` clears it. Setting
 **Soft deactivation.** Sets `is_active = false`. Returns `200`. The row is
 retained because historical orders reference it, per policy P8.
 
-Deactivating a location that still has non-cancelled orders on the current
-business date returns `409 LOCATION_HAS_ACTIVE_ORDERS`. Both this endpoint and
-`PATCH` with `"isActive": false` apply the same guard; neither bypasses it. A
-location whose only orders that day are cancelled, or whose orders fall on past
-dates, deactivates normally.
+Deactivating a location that still has undelivered orders for today or a later
+date returns `409 LOCATION_HAS_ACTIVE_ORDERS`. Both this endpoint and `PATCH`
+with `"isActive": false` apply the same guard; neither bypasses it. Delivered,
+cancelled and past orders do not block it.
 
 ### `GET /api/locations/:id/menu`
 
@@ -358,7 +382,7 @@ and name. An inactive or missing location returns `404`.
         "name": "Chicken Meal",
         "description": "Rice, chicken curry, bhorta",
         "category": "lunch",
-        "price": { "amountPaisa": 15000, "amountFormatted": "৳150.00" },
+        "price": { "amountMinor": 15000, "amountFormatted": "৳150.00" },
         "isAvailable": true
       }
     ]
@@ -391,7 +415,7 @@ to 100 per line. The supplied `foodLocationId` must match every active,
 available item.
 
 Optionally the teacher may declare a fallback dish:
-`alternativeItemName` (string) and `alternativeUnitPricePaisa` (positive
+`alternativeItemName` (string) and `alternativeUnitPriceMinor` (positive
 integer). Both must be sent together. This records what the teacher accepts if
 their first choice is unavailable; the estimated total is still debited at
 placement and settled against the actual delivered cost later.
@@ -405,15 +429,15 @@ placement and settled against the actual delivered cost later.
     "orderDate": "2026-10-16",
     "foodLocation": { "id": 1, "name": "Bot Tola" },
     "status": "CONFIRMED",
-    "total": { "amountPaisa": 30000, "amountFormatted": "৳300.00" },
+    "total": { "amountMinor": 30000, "amountFormatted": "৳300.00" },
     "items": [
       {
         "id": 9001,
         "menuItemId": 10,
         "name": "Chicken Meal",
         "quantity": 2,
-        "unitPrice": { "amountPaisa": 15000, "amountFormatted": "৳150.00" },
-        "lineTotal": { "amountPaisa": 30000, "amountFormatted": "৳300.00" }
+        "unitPrice": { "amountMinor": 15000, "amountFormatted": "৳150.00" },
+        "lineTotal": { "amountMinor": 30000, "amountFormatted": "৳300.00" }
       }
     ],
     "confirmedAt": "2026-10-16T06:30:00.000Z"
@@ -426,17 +450,24 @@ client-supplied total is ignored.
 
 Failure modes:
 
-| Situation                             | Code                  | Status                          |
-| ------------------------------------- | --------------------- | ------------------------------- |
-| After the 12:00 PM Asia/Dhaka cutoff  | `ORDERING_CLOSED`     | 422                             |
-| An item is inactive or unavailable    | `ITEM_UNAVAILABLE`    | 422                             |
-| Quantity is not a positive integer    | `VALIDATION_ERROR`    | 400                             |
-| Items span more than one location     | `MIXED_LOCATIONS`     | 422                             |
-| Total exceeds the available balance   | `BUDGET_INSUFFICIENT` | 422                             |
-| An order with this key already exists | none                  | 200, returns the original order |
+| Situation                             | Code                  | Status                                                               |
+| ------------------------------------- | --------------------- | -------------------------------------------------------------------- |
+| After the 12:00 PM Asia/Dhaka cutoff  | `ORDERING_CLOSED`     | 422                                                                  |
+| An item is inactive or unavailable    | `ITEM_UNAVAILABLE`    | 422                                                                  |
+| Quantity is not a positive integer    | `VALIDATION_ERROR`    | 400                                                                  |
+| Items span more than one location     | `MIXED_LOCATIONS`     | 422                                                                  |
+| Total exceeds the available balance   | `BUDGET_INSUFFICIENT` | 422                                                                  |
+| `BALANCE_WOULD_BE_NEGATIVE`           | 422                   | A correction would push the balance below zero and was not confirmed |
+| An order with this key already exists | none                  | 200, returns the original order                                      |
 
 The whole operation is one database transaction. If any part fails, no order,
-no order items, and no ledger debit are written.
+no order items, and no ledger debit are written. Simultaneous orders from one
+teacher are applied one after another, so a double submission with the same key
+returns the original order.
+
+Carried-forward money that an order in a later month has already used is not
+available to an earlier month, so the amount that can be ordered may be lower
+than the balance shown for that month.
 
 ### `GET /api/orders/mine`
 
@@ -450,6 +481,11 @@ teacher's orders through this endpoint or through any parameter.
 ### `GET /api/orders/mine/:id`
 
 Single order. `404` when the order does not belong to the caller.
+
+### `GET /api/orders/deadlines`
+
+**Auth:** any signed-in user. Today's limits, in Dhaka time:
+`{ "data": { "orderBy": "12:30", "cancelBy": "13:00" } }`.
 
 ### `POST /api/orders/:id/cancel`
 
@@ -471,11 +507,12 @@ repeated cancellation attempts receive `422 INVALID_STATUS_TRANSITION`.
 
 All endpoints in this group reject `TEACHER` with `403 FORBIDDEN`.
 
-### `GET /api/staff/orders?date=YYYY-MM-DD`
+### `GET /api/staff/orders`
 
-Orders for a date, with `locationId`, `status`, and `teacherId` filters plus
-pagination (`page`, default `1`; `pageSize`, default `50`, maximum `100`).
-Cancelled orders are excluded unless `status=CANCELLED` is requested.
+Orders of one day (`date`) or a range (`from` and `to`, at most 92 days), today
+when neither is given. Filters: `search` (teacher name), `locationId`, `status`,
+`teacherId`. Paging: `page` (default `1`), `pageSize` (default `50`, maximum
+`100`). Cancelled orders are left out unless `status=CANCELLED`.
 
 ```json
 {
@@ -484,44 +521,61 @@ Cancelled orders are excluded unless `status=CANCELLED` is requested.
       "id": 501,
       "teacher": { "id": 42, "fullName": "A. Teacher" },
       "foodLocation": { "id": 1, "name": "Bot Tola" },
-      "status": "CONFIRMED",
-      "total": { "amountPaisa": 30000, "amountFormatted": "৳300.00" },
-      "items": [{ "name": "Chicken Meal", "quantity": 2 }]
+      "orderDate": "2026-10-16",
+      "status": "DELIVERED",
+      "total": { "amountMinor": 32000, "amountFormatted": "৳320.00" },
+      "orderedTotal": { "amountMinor": 30000, "amountFormatted": "৳300.00" },
+      "alternativeItemName": null,
+      "alternativeUnitPrice": null,
+      "items": [
+        {
+          "name": "Chicken Meal",
+          "quantity": 2,
+          "unitPrice": { "amountMinor": 15000, "amountFormatted": "৳150.00" },
+          "lineTotal": { "amountMinor": 30000, "amountFormatted": "৳300.00" },
+          "notes": null
+        }
+      ],
+      "confirmedAt": "2026-10-16T04:10:00.000Z",
+      "deliveredAt": "2026-10-16T07:20:00.000Z",
+      "deliveredBy": "Demo Staff"
     }
   ],
-  "meta": { "total": 1, "page": 1, "pageSize": 50 }
-}
-```
-
-### `GET /api/staff/orders/grouped?date=YYYY-MM-DD`
-
-Non-cancelled orders grouped by food location, with item-level quantity sums.
-This is the data source behind the collection sheet.
-
-```json
-{
-  "data": {
-    "date": "2026-10-16",
-    "orderCount": 5,
-    "locations": [
-      {
-        "location": { "id": 1, "name": "Bot Tola" },
-        "teacherCount": 2,
-        "total": { "amountPaisa": 32000, "amountFormatted": "৳320.00" },
-        "itemSummary": [
-          { "name": "Chicken Meal", "quantity": 2 },
-          { "name": "Rice and fish", "quantity": 1 }
-        ],
-        "orders": [{ "id": 501, "teacherName": "A. Teacher", "items": [], "total": {} }]
-      }
-    ],
-    "dailyTotal": { "amountPaisa": 73000, "amountFormatted": "৳730.00" }
+  "meta": {
+    "total": 1,
+    "page": 1,
+    "pageSize": 50,
+    "totalAmount": { "amountMinor": 32000, "amountFormatted": "৳320.00" }
   }
 }
 ```
 
-Every figure is calculated from persisted order records at request time.
-Nothing is hard-coded or cached from a seed.
+`total` is what the teacher is charged now, `orderedTotal` what the order cost
+when it was placed. `meta.totalAmount` covers every matching order, not just the
+page.
+
+### `GET /api/staff/orders/grouped?date=YYYY-MM-DD`
+
+Non-cancelled orders of a day grouped by food location: the daily operations
+page and the collection list. Each location carries `teacherCount`, `total`,
+`progress` (`toCollect`, `toDeliver`, `delivered` order counts), `itemSummary`
+(`name`, `quantity`, and `toCollect`, the part not collected yet) and its
+`orders`, in the shape above plus `teacherName`. The day has `date`,
+`orderCount` and `dailyTotal`.
+
+### `POST /api/staff/orders/collect`
+
+Body: `{ "date": "2026-10-16", "locationId": 1 }`. Marks every waiting order of
+one location as collected. Returns `{ "collected": 5, "skipped": 0 }`; skipped
+orders were changed by somebody else in the meantime.
+
+### `PATCH /api/staff/orders/:id/cost`
+
+Body: `{ "actualCostMinor": 27500, "reason": "price of chicken went up" }`.
+
+Corrects what a **delivered** order cost. The difference is taken from, or given
+back to, the teacher's balance in the month of the order, with the reason in the
+ledger and an audit entry. Other statuses return `422 INVALID_STATUS_TRANSITION`.
 
 ### `PATCH /api/staff/orders/:id/status`
 
@@ -540,19 +594,21 @@ When delivering, the staff member may reconcile the billed cost:
 ```json
 {
   "status": "DELIVERED",
-  "actualCostPaisa": 27500,
+  "actualCostMinor": 27500,
   "alternativeItemName": "Beef Tehari",
   "note": "chicken unavailable"
 }
 ```
 
 Both fields are optional. The estimated total was already debited when the
-order was placed; the difference between `actualCostPaisa` and the estimate is
+order was placed; the difference between `actualCostMinor` and the estimate is
 debited (costlier) or refunded (cheaper) against the order's budget month, the
 order's billed total is updated, and `alternativeItemName` records what was
 actually served. Omitting both delivers the order at the estimated cost.
 
-Each transition appends an `order_status_events` row and an audit entry.
+The order's items move to the same status, except those already further ahead.
+Each transition appends an `order_status_events` row for the order and for every
+item that changed, and one audit entry.
 
 ### `PATCH /api/staff/order-items/:id/status`
 
@@ -570,7 +626,10 @@ optional `note`.
 Totals and order counts by location plus the daily total, computed from
 non-cancelled order records. The response also carries a `statusSummary`
 object with per-status counts for every order of the date (including
-cancelled ones) and the spending on delivered orders:
+cancelled ones) and the spending on delivered orders. `pending` counts orders
+waiting for collection (`CONFIRMED`) and `processing` those already `COLLECTED`;
+the monthly report uses the same meaning. `onDuty` says who delivers that day, in
+the shape of a routine day:
 
 ```json
 {
@@ -582,72 +641,121 @@ cancelled ones) and the spending on delivered orders:
       "processing": 4,
       "delivered": 5,
       "cancelled": 1,
-      "spendingOnDelivered": { "amountPaisa": 95000, "amountFormatted": "৳950.00" }
+      "spendingOnDelivered": { "amountMinor": 95000, "amountFormatted": "৳950.00" }
     },
     "locations": [
-      { "location": { "id": 1, "name": "Cafeteria" }, "orderCount": 10, "total": { "amountPaisa": 180000, "amountFormatted": "৳1800.00" } }
+      {
+        "location": { "id": 1, "name": "Cafeteria" },
+        "orderCount": 10,
+        "total": { "amountMinor": 180000, "amountFormatted": "৳1800.00" }
+      }
     ],
-    "dailyTotal": { "amountPaisa": 180000, "amountFormatted": "৳1800.00" }
+    "dailyTotal": { "amountMinor": 180000, "amountFormatted": "৳1800.00" }
   }
 }
 ```
 
 ### `GET /api/staff/reports/monthly?year=2026&month=10`
 
-**Auth:** `ADMIN`, or `STAFF` with `budgets:view`.
+**Auth:** `ADMIN`.
 
-Six-month teacher report ending at the anchor month (inclusive). For each
-month it lists every teacher with their budget state (allocation, signed
-adjustments, carry-forward, spending, refunds, remaining balance) and order
-counts by status with the spending on delivered orders. `year`/`month`
-default to the current Dhaka month.
+The six months ending at the given month (default: the current Dhaka month).
+Each month has `totals` (the totals of the monthly budget table plus `orders`
+and `cancelled`) and `teachers`: a row of the monthly budget table plus `orders`,
+the counts by status with `deliveredSpending`. Both come from the same query as
+the budget page, so the two always agree.
 
 ### `GET /api/staff/reports/budget?period=<periodId>` (legacy)
 
-**Auth:** `ADMIN`, or `STAFF` with `budgets:view`.
+**Auth:** `ADMIN`. Per-teacher figures for an old budget period, kept for
+historical reporting only.
 
-Per-teacher allocation, spending, refunds, signed adjustments, and remaining
-balance for a legacy budget period. Amounts come from the ledger. Retained for
-historical reporting only; the UI uses `GET /api/staff/budgets/monthly`, which
-is the monthly equivalent.
+## Delivery routine
+
+A weekly routine says who delivers on each weekday; a single date can be changed
+without touching the week. Changing the week never rewrites days that have
+passed. Weekdays are numbered from `0` (Sunday).
+
+### `GET /api/delivery/routine?from=2026-10-16&to=2026-10-29`
+
+**Auth:** any signed-in user. Default: today and the next 13 days; at most 62.
+
+```json
+{
+  "data": {
+    "week": [{ "weekday": 0, "staff": { "id": 2, "fullName": "Demo Staff", "isActive": true } }],
+    "days": [
+      {
+        "date": "2026-10-16",
+        "weekday": 5,
+        "staff": null,
+        "isOverride": true,
+        "note": "Department closed"
+      }
+    ]
+  }
+}
+```
+
+### `PUT /api/delivery/routine`
+
+**Auth:** `ADMIN`. Body: `{ "week": [{ "weekday": 0, "staffId": 2 }, { "weekday": 5, "staffId": null }] }`.
+Applies from today. Only active staff accounts can be assigned.
+
+### `PUT /api/delivery/days/:date`, `DELETE /api/delivery/days/:date`
+
+**Auth:** `ADMIN`. Sets one day (`{ "staffId": 2, "note": "swap" }`, `staffId`
+may be `null`) or returns it to the weekly routine. Past dates are refused.
 
 ## Administration
 
-Access is role-based: every endpoint here requires `ADMIN`, or `STAFF`.
-Configurable per-user permissions were removed from the authorisation model.
+Access depends on the role alone. Everything in this section needs `ADMIN`
+unless it says otherwise.
 
 ### `GET /api/staff/budgets/monthly?year=2026&month=10`
 
-**Auth:** `ADMIN`, or `STAFF` with `budgets:view`.
+**Auth:** `STAFF` (read-only) or `ADMIN`.
 
-The monthly planning table: every active teacher with their allocation,
-adjustments, carry-forward, spending, refunds, and remaining balance for the
-month. `year`/`month` default to the current Dhaka month.
+The monthly table: every active teacher, and any deactivated one with a balance
+or entries that month. `year`/`month` default to the current Dhaka month.
 
 ```json
 {
   "data": [
     {
-      "teacher": { "id": 42, "fullName": "Dr. Ahsan Karim", "email": "teacher@juniv.edu" },
+      "teacher": {
+        "id": 42,
+        "fullName": "Dr. Ahsan Karim",
+        "email": "teacher@juniv.edu",
+        "isActive": true
+      },
       "hasAllocation": true,
-      "allocated": { "amountPaisa": 280000, "amountFormatted": "৳2800.00" },
-      "adjusted": { "amountPaisa": 5000, "amountFormatted": "৳50.00" },
-      "carryForward": { "amountPaisa": 12000, "amountFormatted": "৳120.00" },
-      "spent": { "amountPaisa": 45000, "amountFormatted": "৳450.00" },
-      "refunded": { "amountPaisa": 0, "amountFormatted": "৳0.00" },
-      "remaining": { "amountPaisa": 252000, "amountFormatted": "৳2520.00" }
+      "carryForward": { "amountMinor": 12000, "amountFormatted": "৳120.00" },
+      "allocated": { "amountMinor": 280000, "amountFormatted": "৳2800.00" },
+      "cashAdded": { "amountMinor": 5000, "amountFormatted": "৳50.00" },
+      "adjusted": { "amountMinor": 0, "amountFormatted": "৳0.00" },
+      "spent": { "amountMinor": 45000, "amountFormatted": "৳450.00" },
+      "refunded": { "amountMinor": 0, "amountFormatted": "৳0.00" },
+      "netSpent": { "amountMinor": 45000, "amountFormatted": "৳450.00" },
+      "remaining": { "amountMinor": 252000, "amountFormatted": "৳2520.00" },
+      "orderCount": 4,
+      "debtAllowance": { "amountMinor": 0, "amountFormatted": "৳0.00" }
     }
   ],
-  "meta": { "total": 1 }
+  "meta": {
+    "total": 1,
+    "month": { "year": 2026, "month": 10, "label": "October 2026", "isCurrent": true },
+    "totals": {},
+    "withoutAllocation": 0,
+    "inDebt": 0
+  }
 }
 ```
 
-`remaining` may be negative when a teacher overspends; it rolls into the next
-month as a negative carry-forward.
+`meta.totals` adds up the money columns. `remaining` may be negative; it becomes
+the `carryForward` of the next month either way.
 
 ### `GET /api/staff/budgets/transactions?year=2026&month=10&teacherId=42`
-
-**Auth:** `ADMIN`, or `STAFF` with `budgets:view`.
 
 Successful (non-cancelled) orders placed in the budget month — date, amount,
 status, and a transaction id `TXN-<orderId padded to 6 digits>`. Optional
@@ -662,7 +770,7 @@ status, and a transaction id `TXN-<orderId padded to 6 digits>`. Optional
       "transactionId": "TXN-000008",
       "teacher": { "id": 42, "fullName": "Dr. Ahsan Karim" },
       "orderDate": "2026-10-14",
-      "amount": { "amountPaisa": 8500, "amountFormatted": "৳85.00" },
+      "amount": { "amountMinor": 8500, "amountFormatted": "৳85.00" },
       "status": "delivered"
     }
   ],
@@ -671,8 +779,6 @@ status, and a transaction id `TXN-<orderId padded to 6 digits>`. Optional
 ```
 
 ### `GET /api/staff/budgets/history?year=2026&month=10`
-
-**Auth:** `ADMIN`, or `STAFF` with `budgets:view`.
 
 Allocation history for the six months ending at `year`/`month` (inclusive),
 plus per-month totals and a grand total.
@@ -685,51 +791,39 @@ plus per-month totals and a grand total.
       "year": 2026,
       "month": 10,
       "label": "October 2026",
-      "totalAllocated": { "amountPaisa": 1680000, "amountFormatted": "৳16800.00" },
+      "totalAllocated": { "amountMinor": 1680000, "amountFormatted": "৳16800.00" },
       "teachers": [
-        { "teacherId": 42, "fullName": "Dr. Ahsan Karim", "allocated": { "amountPaisa": 280000, "amountFormatted": "৳2800.00" } }
+        {
+          "teacherId": 42,
+          "fullName": "Dr. Ahsan Karim",
+          "allocated": { "amountMinor": 280000, "amountFormatted": "৳2800.00" }
+        }
       ]
     }
   ],
-  "grandTotal": { "amountPaisa": 8400000, "amountFormatted": "৳84000.00" }
+  "grandTotal": { "amountMinor": 8400000, "amountFormatted": "৳84000.00" }
 }
 ```
 
 ### `POST /api/staff/budget-periods` (legacy)
 
-**Auth:** `ADMIN`, or `STAFF` with `budgets:allocate`.
+Creates an old-style budget period from `name`, `startsOn` and `endsOn`. The
+monthly pages do not use it.
 
-Creates a legacy budget period from `name`, `startsOn`, and `endsOn` business
-dates. Rejects a duplicate name or overlapping dates with `409`. Retained for
-backward compatibility; the monthly planning UI does not use it.
+### Adding and correcting money
 
-### `POST /api/staff/budgets/allocations`
+`year`/`month` default to the current Dhaka month in all of these. A month that
+is over cannot be changed: its balance has already moved on.
 
-**Auth:** `ADMIN`, or `STAFF` with `budgets:allocate`.
-
-```json
-{ "teacherId": 42, "year": 2026, "month": 10, "amountPaisa": 280000, "reason": "monthly allocation" }
-```
-
-Creates the monthly allocation and its matching positive ledger entry in one
-transaction. `409 DUPLICATE_ALLOCATION` if the teacher already has one for that
-calendar month (use the adjustment endpoint to change it).
-
-### `POST /api/staff/budgets/adjustments`
-
-**Auth:** `ADMIN`, or `STAFF` with `budgets:adjust`.
-
-```json
-{ "teacherId": 42, "year": 2026, "month": 10, "amountPaisa": -5000, "reason": "correction" }
-```
-
-`year`/`month` default to the current Dhaka month when omitted. `amountPaisa`
-must be a non-zero signed integer (negative to decrease the budget). `reason`
-is required. Written as a signed `adjustment` ledger entry against that month.
+| Endpoint                                        | Body                                                                  | Effect                                                                                                                  |
+| ----------------------------------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `POST /api/staff/budgets/allocations`           | `teacherId`, `amountMinor`, optional `year`, `month`, `reason`        | The month's allocation. `409 DUPLICATE_ALLOCATION` if there is one already                                              |
+| `POST /api/staff/budgets/allocations/remaining` | `amountMinor`, optional `year`, `month`, `reason`                     | The same allocation for every active teacher without one. Returns `allocatedCount` and `teacherIds`                     |
+| `POST /api/staff/budgets/cash`                  | `teacherId`, `amountMinor`, optional `reason`                         | Cash the teacher paid in, a positive `topup` entry                                                                      |
+| `POST /api/staff/budgets/adjustments`           | `teacherId`, signed `amountMinor`, `reason`, optional `allowNegative` | A correction. `422 BALANCE_WOULD_BE_NEGATIVE` if it would push the balance below zero, unless `allowNegative` is `true` |
+| `PUT /api/staff/budgets/debt-allowance`         | `teacherId`, `amountMinor` (`0` for none)                             | How much this teacher may owe on top of `max_debt_minor`                                                                |
 
 ### `GET /api/staff/budgets/ledger?teacherId=<id>&year=2026&month=10`
-
-**Auth:** `ADMIN`, or `STAFF` with `budgets:view`.
 
 Ledger entries for one teacher and calendar month, newest first. `year`/`month`
 default to the current Dhaka month; `teacherId` is required and `404`s when the
@@ -739,26 +833,22 @@ teacher does not exist. Supports `page` (default `1`) and `perPage` (default
 
 ### `GET /api/staff/budget-requests?status=pending&teacherId=42`
 
-**Auth:** `ADMIN`, or `STAFF` with `budgets:view`.
-
 Review inbox of teacher budget requests, newest first. Both filters are
 optional; `status` must be `pending`, `approved` or `rejected` when present.
 
 ### `POST /api/staff/budget-requests/:id/decision`
 
-**Auth:** `ADMIN`, or `STAFF` with `budgets:adjust`.
-
 Body: `{ "decision": "approved" | "rejected", "note": "optional text" }`.
 Only pending requests can be decided; deciding again returns `400`. Approving a
-`budget_increase` request writes a positive `adjustment` ledger entry for the
+`budget_increase` request writes a positive `topup` ledger entry for the
 teacher's current Dhaka month; approving a `debt_allowance` request raises
-that teacher's personal `debt_allowance_paisa`, which the order-placement
-debt check adds on top of the global `max_debt_paisa` policy. Both decisions
+that teacher's personal `debt_allowance_minor`, which the order-placement
+debt check adds on top of the global `max_debt_minor` policy. Both decisions
 are recorded in the audit trail.
 
 ### `GET /api/staff/menu-items`
 
-**Auth:** `ADMIN`, or `STAFF` with `menu_items:manage`.
+**Auth:** `STAFF` or `ADMIN`.
 
 Returns all menu items for the management screen, including inactive or
 currently unavailable items, with their location ID/name and the real persisted
@@ -766,7 +856,7 @@ price/status fields.
 
 ### `POST /api/staff/menu-items`
 
-**Auth:** `ADMIN`, or `STAFF` with `menu_items:manage`.
+**Auth:** `STAFF` or `ADMIN`.
 
 Creates a menu item for an active location. `isAvailable` defaults to `true`.
 
@@ -776,76 +866,74 @@ Creates a menu item for an active location. `isAvailable` defaults to `true`.
   "name": "Vegetable Meal",
   "description": "Rice, vegetables, and dal",
   "category": "lunch",
-  "pricePaisa": 9000,
+  "priceMinor": 9000,
   "isAvailable": true
 }
 ```
 
 ### `PATCH /api/staff/menu-items/:id`
 
-**Auth:** `ADMIN`, or `STAFF` with `menu_items:manage`.
+**Auth:** `STAFF` or `ADMIN`.
 
 Partial update. Supports `foodLocationId`, `name`, `description`, `category`,
-`pricePaisa`, `isAvailable`, and `isActive`. Setting `isActive` to `false` is
+`priceMinor`, `isAvailable`, and `isActive`. Setting `isActive` to `false` is
 soft deactivation; setting it to `true` reactivates the item.
 
 ### `DELETE /api/staff/menu-items/:id`
 
-**Auth:** `ADMIN`, or `STAFF` with `menu_items:manage`.
+**Auth:** `STAFF` or `ADMIN`.
 
 Soft-deactivates the item. Historical orders keep their price and name snapshots
 regardless of menu changes.
 
 ### `GET /api/staff/users`
 
-**Auth:** `ADMIN`, or `STAFF` with `users:manage`.
-
-Returns a safe user directory for authorized management. Password hashes,
-token versions, and other authentication secrets are never included.
+Every account, with `isActive`, `mustChangePassword` and `createdAt`. Password
+hashes and token versions are never included.
 
 ### `GET /api/staff/teachers`
 
-**Auth:** `ADMIN`, or `STAFF` with `budgets:view`, `budgets:allocate`, or `budgets:adjust`.
-
-Returns active teacher IDs, names, and email addresses for budget allocation
-and teacher-ledger selection. Other roles cannot use this endpoint.
+**Auth:** `STAFF` or `ADMIN`. Active teachers: id, name and email address.
 
 ### `PATCH /api/staff/users/:id`
 
-**Auth:** `ADMIN`, or `STAFF` with `users:manage`.
+Accepts any of `isActive`, `fullName`, `email` and `designation`. A role cannot
+be changed: create a second account with its own email address instead. An email
+address in use, by any role, returns `409 EMAIL_ALREADY_EXISTS`. Deactivating an
+account or changing its email address ends its sessions. Administrators cannot
+deactivate themselves, and the last active administrator cannot be deactivated.
 
-Accepts any of `isActive`, `role`, and `permissions`. `ADMIN` can change all
-three fields. Staff with `users:manage` may only activate or deactivate teacher
-accounts. Every change revokes the user's active sessions and increments
-`token_version`. Changes are audited. The last active administrator cannot be
-deactivated or changed to another role.
+### `POST /api/staff/users/:id/password`
+
+Body: `{ "password": "a temporary password" }`. Ends the person's sessions; they
+must choose their own password at the next sign-in.
+
+### `DELETE /api/staff/users/:id`
+
+Deletes an account that was never used. An account with orders, budget entries or
+delivery days returns `422`; deactivate it instead, which keeps the history.
+
+### `GET /api/staff/settings`, `PATCH /api/staff/settings`
+
+The read returns every setting with its description and last change. The update
+takes the settings to change together, and saves all of them or none:
 
 ```json
-{ "isActive": false }
+{ "values": { "order_placement_deadline": "12:30", "order_cancellation_deadline": "13:00" } }
 ```
 
-### `GET /api/staff/settings`, `PATCH /api/staff/settings/:key`
+`PATCH /api/staff/settings/:key` with `{ "value": ... }` changes a single one.
 
-**Auth:** `ADMIN`, or `STAFF` with `settings:manage`.
+| Key                           | Value                                                                                              |
+| ----------------------------- | -------------------------------------------------------------------------------------------------- |
+| `order_placement_deadline`    | `"HH:mm"`. Orders for today are accepted before this time                                          |
+| `order_cancellation_deadline` | `"HH:mm"`, not earlier than the order deadline                                                     |
+| `negative_balance_allowed`    | `true` or `false`. Whether a teacher may order without enough balance                              |
+| `max_debt_minor`              | Whole number, `0` for no debt. How far below zero a balance may go                                 |
+| `max_additional_orders`       | Whole number, `0` for none. Orders allowed while in debt; clearing the debt starts the count again |
 
-The read endpoint returns the supported settings with their descriptions and
-last update metadata. Update with `{ "value": ... }`. Supported keys and values:
-
-- `order_placement_deadline`: 24-hour `HH:mm` JSON string, such as `"12:30"`.
-  Latest Dhaka clock time a teacher may place an order.
-- `order_cancellation_deadline`: 24-hour `HH:mm` JSON string. Latest Dhaka clock
-  time an order may be cancelled.
-- `negative_balance_allowed`: boolean. Whether a teacher may place orders that
-  push their remaining monthly balance below zero.
-- `max_debt_paisa`: non-negative integer. Maximum permitted outstanding debt in
-  paisa when negative balance is allowed; `0` means no debt permitted.
-- `max_additional_orders`: non-negative integer. Additional orders a teacher may
-  place beyond their balance when debt is allowed.
-
-Each update is written to the audit log in the same transaction as the setting.
-Deadlines are evaluated in `Asia/Dhaka`. Unspent monthly budget balances roll
-forward automatically as part of the monthly balance calculation (see
-`GET /api/staff/budgets/monthly`); there is no rollover setting.
+Each change is written to the audit log in the same transaction. Times are Dhaka
+times.
 
 ## System
 

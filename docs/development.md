@@ -110,21 +110,24 @@ connection, so the first query after a quiet spell is slightly slower.
 
 ## Commands
 
-| Command                     | Description                          |
-| --------------------------- | ------------------------------------ |
-| `npm run dev:server`        | Start the API in watch mode          |
-| `npm run dev:client`        | Start the frontend                   |
-| `npm run db:migrate`        | Apply pending migrations             |
-| `npm run db:migrate:status` | Show applied and pending migrations  |
-| `npm run db:seed`           | Reset and reload fictional demo data |
-| `npm test`                  | Unit and integration tests           |
-| `npm run test:watch`        | Same, in watch mode                  |
-| `npm run test:coverage`     | Same, with a coverage report         |
-| `npm run test:api`          | Postman collection via Newman        |
-| `npm run test:load`         | JMeter load test                     |
-| `npm run lint`              | Lint the workspace                   |
-| `npm run typecheck`         | Type-check in strict mode            |
-| `npm run format`            | Format the codebase                  |
+| Command                     | Description                             |
+| --------------------------- | --------------------------------------- |
+| `npm run dev:server`        | Start the API in watch mode             |
+| `npm run dev:client`        | Start the frontend                      |
+| `npm run db:migrate`        | Apply pending migrations                |
+| `npm run db:migrate:status` | Show applied and pending migrations     |
+| `npm run db:seed`           | Reset and reload fictional demo data    |
+| `npm test`                  | Unit and integration tests              |
+| `npm run test:client`       | Client logic tests (no database)        |
+| `npm run test:watch`        | Same, in watch mode                     |
+| `npm run test:coverage`     | Same, with a coverage report            |
+| `npm run test:api`          | Postman collections via Newman          |
+| `npm run test:api:local`    | The same, with its own API and database |
+| `npm run test:api:serve`    | Test API for the Postman app            |
+| `npm run test:load`         | JMeter load test                        |
+| `npm run lint`              | Lint the workspace                      |
+| `npm run typecheck`         | Type-check in strict mode               |
+| `npm run format`            | Format the codebase                     |
 
 ## Testing layers
 
@@ -149,45 +152,31 @@ database whose name does not end in `_test`.
 | Area          | Cases                                                                                                                                                                                                                      |
 | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Auth          | Login success and failure, bcrypt storage and cost upgrade on login, 72-byte input rejection, duplicate email, production registration permissions, rate limiting, no user enumeration                                     |
-| Authorisation | Missing, malformed, and expired tokens; `tokenVersion` revocation; teacher refused on staff endpoints; staff refused without the required permission                                                                       |
+| Authorisation | Missing, malformed and expired tokens; `tokenVersion` revocation; teachers refused on staff endpoints; staff refused on administrator endpoints                                                                            |
 | Ordering      | Server-calculated totals, client total ignored, atomic order + items + ledger debit, insufficient balance with no partial writes, invalid quantity, unavailable item, mixed locations, disabled dates, cutoff, idempotency |
 | Cutoff        | One second before, exactly at, and after the cutoff, plus the `Asia/Dhaka` boundary and disabled dates                                                                                                                     |
 | Idempotency   | Repeated `idempotencyKey` creates no duplicate order or debit                                                                                                                                                              |
 | Concurrency   | Simultaneous orders cannot exceed a balance                                                                                                                                                                                |
 | Snapshots     | A later menu price change does not alter a historical order                                                                                                                                                                |
 | Cancellation  | Before-cutoff cancel with refund, refusal after cutoff, cross-teacher refusal, staff override is audited, cancelled order retained                                                                                         |
-| Staff ops     | Date-based order filters, grouping by location, item quantity sums, location and daily totals, valid and invalid status transitions                                                                                        |
-| Budget        | Ledger-derived balances, duplicate allocation rejected, adjustments require a reason, configurable rollover of positive prior-period balances                                                                              |
-| Settings      | Settings permission, value validation, persisted cutoff and audit record                                                                                                                                                   |
+| Staff ops     | Filters by day, range, name and location; grouping and totals; collecting a location; valid and invalid status transitions; cost corrections                                                                               |
+| Budget        | Ledger-derived balances, leftover money and debt carried into the next month, one allocation a month, cash, corrections, debt limits, finished months closed                                                               |
+| Settings      | Role, value validation, several settings saved together, audit record                                                                                                                                                      |
+| Accounts      | One email per account, same names, forced password change, reset, deactivation, deletion, last administrator                                                                                                               |
+| Delivery      | Weekly routine, single-day changes, past days unchanged, who may edit                                                                                                                                                      |
 | Data          | Migrations apply to an empty database, re-runs are a no-op, edited migrations are detected, seed is repeatable, locations are soft deleted                                                                                 |
 
-## Postman collection
+## Postman collections
 
-`postman/JU-Meal-Management.postman.collection.json`, with folders mirroring the
-API: auth, locations, menus, teacher budget, orders, staff operations,
-administration, and a negative-cases folder.
-
-Environment files hold only the base URL and placeholders. **No real token or
-password is committed**; CI injects credentials from repository secrets.
-
-Login captures its token into an environment variable so later requests
-authenticate themselves:
-
-```javascript
-pm.test('login returns an access token', function () {
-  pm.response.to.have.status(200);
-  const body = pm.response.json();
-  pm.expect(body.data.accessToken).to.be.a('string').and.not.empty;
-  pm.environment.set('accessToken', body.data.accessToken);
-});
-```
-
-The negative folder covers the cases that matter: missing token, malformed
-token, expired token, teacher hitting a staff endpoint, staff without a
-permission they do not hold, and one teacher reading another's order.
+Five collections in `postman/collections` test the API from the outside. How to
+run them in Postman and with Newman, what they check before and after each
+request, and which lab task each one covers is in
+[postman/README.md](../postman/README.md).
 
 ```bash
-npm run test:api     # same command locally and in CI
+npm run test:api:local   # prepares the test database, starts the API, runs everything
+npm run test:api:serve   # only starts the test API, for the Postman app
+npm run test:api         # runs against a test API that is already running, as in CI
 ```
 
 ## CI
@@ -242,19 +231,19 @@ failure.
 
 ## Roadmap
 
-| Phase | Scope                                      | Status                          |
-| ----- | ------------------------------------------ | ------------------------------- |
-| 1     | Scaffold, TypeScript, lint, Docker Compose | Verified                        |
-| 2     | Schema, migration runner, seed             | Verified                        |
-| 3     | Authentication and authorisation           | Verified                        |
-| 4     | MVC skeleton and locations CRUD            | Verified                        |
-| 5     | Menus, budgets, teacher ordering           | In progress                     |
-| 6     | Staff operations and reporting             | In progress                     |
-| 7     | Postman collection and Newman              | Planned                         |
-| 8     | CI integration                             | In progress                     |
-| 9     | Load testing                               | Planned                         |
-| 10    | React/Vite frontend and API integration    | Implemented; validation pending |
-| 11    | Deployment                                 | Not started                     |
+| Phase | Scope                                      | Status                                 |
+| ----- | ------------------------------------------ | -------------------------------------- |
+| 1     | Scaffold, TypeScript, lint, Docker Compose | Verified                               |
+| 2     | Schema, migration runner, seed             | Verified                               |
+| 3     | Authentication and authorisation           | Verified                               |
+| 4     | MVC skeleton and locations CRUD            | Verified                               |
+| 5     | Menus, budgets, teacher ordering           | In progress                            |
+| 6     | Staff operations and reporting             | In progress                            |
+| 7     | Postman collections and Newman             | Passing locally; not yet run on GitHub |
+| 8     | CI integration                             | In progress                            |
+| 9     | Load testing                               | Planned                                |
+| 10    | React/Vite frontend and API integration    | Implemented; validation pending        |
+| 11    | Deployment                                 | Not started                            |
 
 A phase is `Verified` only once it is implemented **and** its tests pass.
 `In progress` means the work is present but not yet proven green in CI. The

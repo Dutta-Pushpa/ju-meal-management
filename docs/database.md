@@ -6,16 +6,16 @@ Schema design, conventions, and the migration process.
 
 ## Conventions
 
-| Concern                    | Rule                                                                                                           |
-| -------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| Money                      | `bigint` holding integer paisa. ৳1 = 100 paisa. Never `float` or `numeric` with a scale for arithmetic         |
-| Timestamps                 | `timestamptz`, written in UTC                                                                                  |
-| Business dates             | `date`, holding the `Asia/Dhaka` calendar day                                                                  |
-| Primary keys               | `bigserial` for entities, `uuid` for sessions                                                                  |
-| Naming                     | `snake_case` tables and columns; `created_at` / `updated_at` on every mutable table                            |
-| Soft deletion              | `is_active boolean` on locations and menu items. Historical tables are never deleted                           |
-| Enumerations               | `text` with a `CHECK` constraint. No native PostgreSQL enum types, so adding a value is not a migration hazard |
-| Deletion of financial data | Not supported at any permission level                                                                          |
+| Concern                    | Rule                                                                                                             |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Money                      | `bigint` holding whole minor units. ৳1 = 100 minor units. Never `float` or `numeric` with a scale for arithmetic |
+| Timestamps                 | `timestamptz`, written in UTC                                                                                    |
+| Business dates             | `date`, holding the `Asia/Dhaka` calendar day                                                                    |
+| Primary keys               | `bigserial` for entities, `uuid` for sessions                                                                    |
+| Naming                     | `snake_case` tables and columns; `created_at` / `updated_at` on every mutable table                              |
+| Soft deletion              | `is_active boolean` on locations and menu items. Historical tables are never deleted                             |
+| Enumerations               | `text` with a `CHECK` constraint. No native PostgreSQL enum types, so adding a value is not a migration hazard   |
+| Deletion of financial data | Not supported for any role                                                                                       |
 
 ## Entity relationships
 
@@ -44,7 +44,7 @@ erDiagram
         text role
         text designation "nullable"
         text permissions "legacy, always empty"
-        bigint debt_allowance_paisa "extra personal debt headroom"
+        bigint debt_allowance_minor "extra personal debt headroom"
         boolean is_active
         integer token_version
         timestamptz created_at
@@ -65,7 +65,7 @@ erDiagram
         text name
         text description
         text category
-        bigint price_paisa
+        bigint price_minor
         boolean is_available
         boolean is_active
         timestamptz created_at
@@ -83,7 +83,7 @@ erDiagram
         bigserial id PK
         bigint teacher_id FK
         bigint budget_period_id FK
-        bigint amount_paisa
+        bigint amount_minor
         bigint created_by FK
         timestamptz created_at
     }
@@ -92,7 +92,7 @@ erDiagram
         bigint teacher_id FK
         bigint budget_period_id FK
         text entry_type
-        bigint amount_paisa "signed"
+        bigint amount_minor "signed"
         bigint order_id FK "nullable"
         text reason
         bigint created_by FK
@@ -104,7 +104,7 @@ erDiagram
         bigint food_location_id FK
         date order_date
         text status
-        bigint total_paisa
+        bigint total_minor
         text idempotency_key
         timestamptz confirmed_at
         timestamptz cancelled_at
@@ -116,9 +116,9 @@ erDiagram
         bigint order_id FK
         bigint menu_item_id FK "nullable"
         text item_name_snapshot
-        bigint unit_price_paisa_snapshot
+        bigint unit_price_minor_snapshot
         integer quantity
-        bigint line_total_paisa
+        bigint line_total_minor
         text status
         timestamptz created_at
     }
@@ -140,19 +140,19 @@ erDiagram
 
 Every teacher, staff member, and administrator.
 
-| Column                      | Type          | Notes                                                                           |
-| --------------------------- | ------------- | ------------------------------------------------------------------------------- |
-| `id`                        | `bigserial`   | Primary key                                                                     |
-| `full_name`                 | `text`        | Required                                                                        |
-| `email`                     | `text`        | Required, **unique**, stored lower-cased                                        |
-| `password_hash`             | `text`        | bcrypt hash, always with the `$2b$` prefix. Plaintext is never stored or logged |
-| `role`                      | `text`        | `TEACHER`, `STAFF`, or `ADMIN`, enforced by a `CHECK` constraint                |
-| `designation`               | `text`        | Academic or staff designation (e.g. Professor, Lecturer). Nullable              |
-| `permissions`               | `jsonb`       | Legacy column, always `[]`. Access is purely role-based; kept only so old data retains meaning |
-| `debt_allowance_paisa`      | `bigint`      | Extra debt headroom granted on top of the global `max_debt_paisa` policy, typically via an approved budget request. Defaults to `0` |
-| `is_active`                 | `boolean`     | A deactivated user cannot log in and their tokens stop working                  |
-| `token_version`             | `integer`     | Embedded in every JWT. Incrementing it revokes all of that user's tokens        |
-| `created_at` / `updated_at` | `timestamptz` |                                                                                 |
+| Column                      | Type          | Notes                                                                                                                               |
+| --------------------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                        | `bigserial`   | Primary key                                                                                                                         |
+| `full_name`                 | `text`        | Required                                                                                                                            |
+| `email`                     | `text`        | Required, **unique**, stored lower-cased                                                                                            |
+| `password_hash`             | `text`        | bcrypt hash, always with the `$2b$` prefix. Plaintext is never stored or logged                                                     |
+| `role`                      | `text`        | `TEACHER`, `STAFF`, or `ADMIN`, enforced by a `CHECK` constraint                                                                    |
+| `designation`               | `text`        | Academic or staff designation (e.g. Professor, Lecturer). Nullable                                                                  |
+| `permissions`               | `jsonb`       | Legacy column, always `[]`. Access is purely role-based; kept only so old data retains meaning                                      |
+| `debt_allowance_minor`      | `bigint`      | Extra debt headroom granted on top of the global `max_debt_minor` policy, typically via an approved budget request. Defaults to `0` |
+| `is_active`                 | `boolean`     | A deactivated user cannot log in and their tokens stop working                                                                      |
+| `token_version`             | `integer`     | Embedded in every JWT. Incrementing it revokes all of that user's tokens                                                            |
+| `created_at` / `updated_at` | `timestamptz` |                                                                                                                                     |
 
 Indexes: unique on `email`, index on `role` for staff listings.
 
@@ -194,7 +194,7 @@ Participating vendors. The CRUD demonstration entity for this project.
 | `name`                      | `text`        | Required                                     |
 | `description`               | `text`        |                                              |
 | `category`                  | `text`        | Optional grouping such as `lunch` or `snack` |
-| `price_paisa`               | `bigint`      | `CHECK (price_paisa > 0)`                    |
+| `price_minor`               | `bigint`      | `CHECK (price_minor > 0)`                    |
 | `is_available`              | `boolean`     | Orderable right now                          |
 | `is_active`                 | `boolean`     | Soft deactivation                            |
 | `created_at` / `updated_at` | `timestamptz` |                                              |
@@ -203,7 +203,7 @@ Indexes: `(food_location_id, is_available)` for menu browsing.
 
 ### `budget_periods`
 
-A budget window. Weekly by default; the table supports any window.
+Legacy. Budget windows from before budgets became monthly; kept for old records.
 
 | Column       | Type          | Notes                                 |
 | ------------ | ------------- | ------------------------------------- |
@@ -225,7 +225,7 @@ The intended amount for a teacher in a period.
 | `id`               | `bigserial`   | Primary key                                         |
 | `teacher_id`       | `bigint`      | Foreign key to `users`                              |
 | `budget_period_id` | `bigint`      | Foreign key to `budget_periods`                     |
-| `amount_paisa`     | `bigint`      | `CHECK (amount_paisa >= 0)`                         |
+| `amount_minor`     | `bigint`      | `CHECK (amount_minor >= 0)`                         |
 | `created_by`       | `bigint`      | Foreign key to `users`, the allocating staff member |
 | `created_at`       | `timestamptz` |                                                     |
 
@@ -238,25 +238,27 @@ an explicit adjustment with a reason.
 Append-only. Every financial movement for every teacher. **This table is the
 source of truth for balances.**
 
-| Column             | Type          | Notes                                            |
-| ------------------ | ------------- | ------------------------------------------------ |
-| `id`               | `bigserial`   | Primary key                                      |
-| `teacher_id`       | `bigint`      | Foreign key to `users`                           |
-| `budget_period_id` | `bigint`      | Foreign key to `budget_periods`                  |
-| `entry_type`       | `text`        | `allocation`, `debit`, `refund`, or `adjustment` |
-| `amount_paisa`     | `bigint`      | **Signed.** Credits positive, debits negative    |
-| `order_id`         | `bigint`      | Nullable foreign key to `orders`                 |
-| `reason`           | `text`        | Required for `adjustment` and for staff refunds  |
-| `created_by`       | `bigint`      | Foreign key to `users`                           |
-| `created_at`       | `timestamptz` |                                                  |
+| Column             | Type          | Notes                                                     |
+| ------------------ | ------------- | --------------------------------------------------------- |
+| `id`               | `bigserial`   | Primary key                                               |
+| `teacher_id`       | `bigint`      | Foreign key to `users`                                    |
+| `budget_period_id` | `bigint`      | Nullable, only set on old entries                         |
+| `year`, `month`    | `integer`     | The budget month the entry belongs to                     |
+| `entry_type`       | `text`        | `allocation`, `topup`, `debit`, `refund`, or `adjustment` |
+| `amount_minor`     | `bigint`      | **Signed.** Credits positive, debits negative             |
+| `order_id`         | `bigint`      | Nullable foreign key to `orders`                          |
+| `reason`           | `text`        | Required for `adjustment` and for staff refunds           |
+| `created_by`       | `bigint`      | Foreign key to `users`                                    |
+| `created_at`       | `timestamptz` |                                                           |
 
 **Sign convention.** Credits are positive, debits are negative. Available
-balance for a teacher in a period is:
+balance for a teacher in a month is the sum of everything up to and including
+that month, which is also how leftover money and debt reach the next month:
 
 ```sql
-SELECT COALESCE(SUM(amount_paisa), 0)
+SELECT COALESCE(SUM(amount_minor), 0)
 FROM budget_ledger
-WHERE teacher_id = $1 AND budget_period_id = $2;
+WHERE teacher_id = $1 AND (year, month) <= ($2, $3);
 ```
 
 There is deliberately **no stored balance column**. A mutable balance can drift
@@ -268,41 +270,41 @@ append-only and rows are never updated or deleted.
 Teacher requests for additional budget or extra personal debt allowance,
 approved or rejected by an administrator.
 
-| Column          | Type          | Notes                                                                       |
-| --------------- | ------------- | --------------------------------------------------------------------------- |
-| `id`            | `bigserial`   | Primary key                                                                 |
-| `teacher_id`    | `bigint`      | Foreign key to `users`                                                      |
-| `request_type`  | `text`        | `budget_increase` (adds to the current month's budget) or `debt_allowance` (raises `users.debt_allowance_paisa`) |
-| `amount_paisa`  | `bigint`      | Positive, enforced by a `CHECK` constraint                                  |
-| `reason`        | `text`        | Why the teacher needs it                                                    |
-| `status`        | `text`        | `pending`, `approved`, or `rejected`                                        |
-| `decided_by`    | `bigint`      | Nullable foreign key to `users`, the deciding administrator                  |
-| `decided_at`    | `timestamptz` | Nullable                                                                     |
-| `created_at`    | `timestamptz` |                                                                              |
+| Column         | Type          | Notes                                                                                                            |
+| -------------- | ------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `id`           | `bigserial`   | Primary key                                                                                                      |
+| `teacher_id`   | `bigint`      | Foreign key to `users`                                                                                           |
+| `request_type` | `text`        | `budget_increase` (adds to the current month's budget) or `debt_allowance` (raises `users.debt_allowance_minor`) |
+| `amount_minor` | `bigint`      | Positive, enforced by a `CHECK` constraint                                                                       |
+| `reason`       | `text`        | Why the teacher needs it                                                                                         |
+| `status`       | `text`        | `pending`, `approved`, or `rejected`                                                                             |
+| `decided_by`   | `bigint`      | Nullable foreign key to `users`, the deciding administrator                                                      |
+| `decided_at`   | `timestamptz` | Nullable                                                                                                         |
+| `created_at`   | `timestamptz` |                                                                                                                  |
 
-Approving a `budget_increase` writes a positive `adjustment` ledger entry for
+Approving a `budget_increase` writes a positive `topup` ledger entry for
 the teacher's current Dhaka month. Approving a `debt_allowance` increments the
-teacher's `debt_allowance_paisa`, which the order-placement debt check adds on
-top of the global `max_debt_paisa` policy.
+teacher's `debt_allowance_minor`, which the order-placement debt check adds on
+top of the global `max_debt_minor` policy.
 
 ### `orders`
 
-| Column                      | Type          | Notes                                              |
-| --------------------------- | ------------- | -------------------------------------------------- |
-| `id`                        | `bigserial`   | Primary key                                        |
-| `teacher_id`                | `bigint`      | Foreign key to `users`                             |
-| `food_location_id`          | `bigint`      | Foreign key. One location per order, per policy P2 |
-| `order_date`                | `date`        | The `Asia/Dhaka` business date                     |
-| `status`                    | `text`        | `CONFIRMED`, `COLLECTED`, `DELIVERED`, `CANCELLED` |
-| `total_paisa`               | `bigint`      | Server-calculated; updated to the actual cost when a delivery is reconciled |
-| `idempotency_key`           | `text`        | Nullable                                           |
-| `alternative_item_name`     | `text`        | Nullable. The fallback dish the teacher declared, or what staff actually served |
-| `alternative_unit_price_paisa` | `bigint`   | Nullable. Declared unit price of the alternative dish              |
-| `actual_cost_paisa`         | `bigint`      | Nullable. Actual delivered cost, set when delivery is reconciled    |
-| `delivery_confirmed_at` / `delivery_confirmed_by` | | Nullable. Set when the order is marked delivered |
-| `confirmed_at`              | `timestamptz` |                                                    |
-| `cancelled_at`              | `timestamptz` | Nullable                                           |
-| `created_at` / `updated_at` | `timestamptz` |                                                    |
+| Column                                            | Type          | Notes                                                                           |
+| ------------------------------------------------- | ------------- | ------------------------------------------------------------------------------- |
+| `id`                                              | `bigserial`   | Primary key                                                                     |
+| `teacher_id`                                      | `bigint`      | Foreign key to `users`                                                          |
+| `food_location_id`                                | `bigint`      | Foreign key. One location per order, per policy P2                              |
+| `order_date`                                      | `date`        | The `Asia/Dhaka` business date                                                  |
+| `status`                                          | `text`        | `CONFIRMED`, `COLLECTED`, `DELIVERED`, `CANCELLED`                              |
+| `total_minor`                                     | `bigint`      | Server-calculated; updated to the actual cost when a delivery is reconciled     |
+| `idempotency_key`                                 | `text`        | Nullable                                                                        |
+| `alternative_item_name`                           | `text`        | Nullable. The fallback dish the teacher declared, or what staff actually served |
+| `alternative_unit_price_minor`                    | `bigint`      | Nullable. Declared unit price of the alternative dish                           |
+| `actual_cost_minor`                               | `bigint`      | Nullable. Actual delivered cost, set when delivery is reconciled                |
+| `delivery_confirmed_at` / `delivery_confirmed_by` |               | Nullable. Set when the order is marked delivered                                |
+| `confirmed_at`                                    | `timestamptz` |                                                                                 |
+| `cancelled_at`                                    | `timestamptz` | Nullable                                                                        |
+| `created_at` / `updated_at`                       | `timestamptz` |                                                                                 |
 
 **Unique constraint** on `(teacher_id, idempotency_key)` where the key is not
 null. This is what prevents a double-click or a network retry from creating two
@@ -319,16 +321,16 @@ order_date)` for teacher history.
 | `order_id`                  | `bigint`      | Foreign key, `ON DELETE CASCADE`                               |
 | `menu_item_id`              | `bigint`      | Nullable foreign key. Retained even if the item is deactivated |
 | `item_name_snapshot`        | `text`        | Name at the time of ordering                                   |
-| `unit_price_paisa_snapshot` | `bigint`      | Price at the time of ordering                                  |
+| `unit_price_minor_snapshot` | `bigint`      | Price at the time of ordering                                  |
 | `quantity`                  | `integer`     | `CHECK (quantity > 0)`                                         |
-| `line_total_paisa`          | `bigint`      | `unit_price_paisa_snapshot * quantity`                         |
+| `line_total_minor`          | `bigint`      | `unit_price_minor_snapshot * quantity`                         |
 | `status`                    | `text`        | Item-level collection state                                    |
 | `notes`                     | `text`        |                                                                |
 | `created_at`                | `timestamptz` |                                                                |
 
 The two snapshot columns satisfy policy P7. A later menu price change must not
 rewrite history, so nothing in the reporting path ever joins back to
-`menu_items.price_paisa` to recompute a historical total.
+`menu_items.price_minor` to recompute a historical total.
 
 ### `order_status_events`
 
@@ -359,9 +361,17 @@ Administrative actions outside ordinary order flow.
 | `metadata`      | `jsonb`       | Must never contain passwords, hashes, or tokens                    |
 | `created_at`    | `timestamptz` |                                                                    |
 
+### `delivery_routine` and `delivery_day_overrides`
+
+Who delivers on which day. `delivery_routine` holds one row per weekday and
+`effective_from` date (`weekday` 0 is Sunday); the newest row on or before a date
+applies, so a change never rewrites the past. A row in `delivery_day_overrides`
+(`delivery_date`, `staff_id`, `note`) wins for that one date. A `NULL` `staff_id`
+means nobody is assigned. Staff members named here cannot be deleted.
+
 ### `app_settings`
 
-Configuration that staff may change without a deployment.
+Configuration an administrator may change without a deployment.
 
 | Column        | Type          | Notes                           |
 | ------------- | ------------- | ------------------------------- |
@@ -371,12 +381,9 @@ Configuration that staff may change without a deployment.
 | `updated_by`  | `bigint`      | Nullable foreign key to `users` |
 | `updated_at`  | `timestamptz` |                                 |
 
-Seeded keys: `order_cutoff_time` (default `12:00`), `budget_rollover` (default
-`false`), `timezone` (default `Asia/Dhaka`).
-When rollover is enabled, creating a period credits each active teacher's
-positive remaining balance from the immediately preceding period as a signed
-`adjustment` ledger entry in the new period. Period creation and rollover credits
-commit or roll back together.
+Keys: `order_placement_deadline`, `order_cancellation_deadline`,
+`negative_balance_allowed`, `max_debt_minor` and `max_additional_orders`. See the
+settings section of [api.md](api.md) for what they do.
 
 ## What the database enforces, and what it cannot
 
@@ -384,13 +391,13 @@ Most rules live in the schema as constraints, triggers, or unique indexes, so a
 service, a script, or a future endpoint cannot quietly bypass them: the append-only
 ledger, non-overlapping budget periods, one allocation per teacher per period,
 case-insensitive unique email, idempotent orders, positive prices and quantities,
-`line_total_paisa` equal to unit price times quantity, and `cancelled_at` present
+`line_total_minor` equal to unit price times quantity, and `cancelled_at` present
 exactly when an order is cancelled.
 
 Two rules are **not** enforceable this way and are stated here so nobody assumes
 otherwise:
 
-- **`orders.total_paisa` equals the sum of its line items.** A `CHECK`
+- **`orders.total_minor` equals the sum of its line items.** A `CHECK`
   constraint cannot span rows. The order service computes both inside one
   transaction, and the seed test asserts the invariant across all seeded data.
 - **One food location per order.** Only the service layer can see every line item
@@ -407,10 +414,10 @@ unconfigured. Any future reset script must do the same.
 ## int8 and money
 
 Every money column is `bigint`. `node-postgres` returns int8 as a string by
-default, which would contradict the API contract of an integer `amountPaisa`.
+default, which would contradict the API contract of an integer `amountMinor`.
 `server/src/db/int8.ts` installs a type parser that converts int8 to a number,
 and it is imported by both the application pool and the test pool, because the
-parser is process-wide. Paisa amounts are many orders of magnitude below
+parser is process-wide. Minor amounts are many orders of magnitude below
 `Number.MAX_SAFE_INTEGER`, so this is exact.
 
 Two operations must be atomic. If either half fails, both roll back, so an order
@@ -439,7 +446,9 @@ matching positive ledger refund, and appends a status event.
 There is no ORM, so `db/migrate.ts` implements migrations directly.
 
 - Migrations are numbered SQL files in `db/migrations/`, applied in filename
-  order. `0001_initial_schema.sql`, `0002_...`, and so on.
+  order: `0001_single_schema.sql`, then `0003_delivery_routine_and_topups.sql`.
+  There is no `0002` here: a shared database records one from a branch that was
+  never merged, and `0003` brings both kinds of database to the same schema.
 - Each file runs inside a transaction and is recorded in `schema_migrations`
   with a checksum.
 - A **PostgreSQL advisory lock** is held for the duration of the run, so two
@@ -455,12 +464,12 @@ migration instead.
 
 ## Seed data
 
-`db/seed.sql` loads fictional demonstration data and is safe to run repeatedly:
+`db/seeds/001_demo_data.sql` loads fictional demonstration data and is safe to run repeatedly:
 it truncates the demo tables first, so the seed always produces the same result.
 
-It creates two locations, a representative menu with realistic-looking paisa
-prices, three budget periods, fictional teacher and staff accounts, and a few
-past orders with matching ledger entries so the reports have something to show.
+It creates food locations and menus, fictional accounts, a delivery routine, and
+six months of orders with matching ledger entries, so every page has something to
+show.
 
 **Every seeded record is fictional.** Restaurant names are illustrative. Prices
 are not verified real-world prices and must be confirmed before production use.

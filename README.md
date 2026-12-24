@@ -3,7 +3,7 @@
 A meal ordering and food-collection platform for teachers of the Department of
 Computer Science and Engineering, Jahangirnagar University (JU).
 
-Teachers sign in, check their weekly meal budget, browse menus from
+Teachers sign in, check their monthly meal budget, browse menus from
 participating campus food locations, place orders before the daily cutoff, and
 review their order history and balance. Authorized staff use a dashboard to
 view all confirmed orders, group them by restaurant, print collection sheets,
@@ -13,7 +13,7 @@ and track collection and delivery.
 > অর্ডার ও সংগ্রহ ব্যবস্থাপনার ওয়েব সিস্টেম।
 
 > **Status: development MVP.** The repository includes the Express API, PostgreSQL
-> schema/migrations/seed data, authentication and role/permission guards,
+> schema/migrations/seed data, authentication and role guards,
 > teacher ordering and budget workflows, staff operations/reporting, admin APIs,
 > integration tests, and a React + Vite + TypeScript frontend wired to the API.
 > The frontend still needs a full dependency install, end-to-end browser testing,
@@ -35,7 +35,7 @@ and track collection and delivery.
 **For teachers**
 
 - Secure sign-in and sign-out
-- Weekly budget, spending, and remaining balance
+- Monthly budget, spending, and remaining balance
 - Browse food locations and menus with live prices and availability
 - Build an order, review the itemised total, submit before the cutoff
 - Order history with per-item detail
@@ -50,13 +50,14 @@ and track collection and delivery.
 - Printable collection sheets per location plus a daily summary
 - Mark orders and individual items as collected or delivered
 - Daily cost totals by restaurant
-- Weekly budget allocation and ledger review
+- Monthly budget: allocation, cash paid in, automatic carry-forward
+- Delivery routine: who delivers on which day
 - Menu, price, and location administration
 
 **Enforced everywhere**
 
-- The server is the authority on prices, totals, balances, permissions, and the
-  12:00 PM `Asia/Dhaka` cutoff. A request after the cutoff is rejected even if
+- The server is the authority on prices, totals, balances, roles, and the
+  ordering deadline. A request after the cutoff is rejected even if
   the browser thought ordering was open.
 - Order creation and the budget debit happen in one database transaction, so an
   order can never exist without its matching ledger entry.
@@ -143,7 +144,7 @@ change or delete them before any deployment.**
 server/              Backend — Express, TypeScript
   src/
     routes/          URL to controller mapping
-    middleware/      auth, role, permission, error handling
+    middleware/      auth, role, error handling
     controllers/     HTTP layer only
     services/        business rules, transaction boundaries
     models/          SQL and persistence

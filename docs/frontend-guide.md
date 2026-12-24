@@ -18,24 +18,30 @@ Keep the standard request/response format: successful API responses use `{ "data
 
 ## 2. Frontend file map
 
-| File                                | Responsibility                                                                                          |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `client/src/main.tsx`               | Vite/React entry point and stylesheet import                                                            |
-| `client/src/App.tsx`                | Sign-in/teacher registration, in-memory session, role/permission navigation, API health indicator       |
-| `client/src/api.ts`                 | Typed `fetch` wrapper, bearer token, response/error handling, Bangladeshi money/date helpers            |
-| `client/src/types.ts`               | TypeScript contracts for API entities and responses                                                     |
-| `client/src/ui.tsx`                 | Shared buttons, fields, cards, tables, alerts, loading and empty states                                 |
-| `client/src/pages/TeacherPages.tsx` | Teacher overview, menu/cart/order submission, orders/cancellation and personal budget/ledger            |
-| `client/src/pages/StaffPages.tsx`   | Staff order queue, statuses, collection views and reporting                                             |
-| `client/src/pages/AdminPages.tsx`   | Managed locations, menus, users/permissions, budget periods/allocations/adjustments and policy settings |
-| `client/src/styles.css`             | Responsive layout and component styling                                                                 |
-| `client/vite.config.ts`             | Local development server and `/api` + `/health` proxies                                                 |
-| `server/src/routes/`                | API paths and access-control guards                                                                     |
-| `server/src/controllers/`           | Request parsing/validation and HTTP response selection                                                  |
-| `server/src/services/`              | Business rules and transaction boundaries                                                               |
-| `server/src/models/`                | SQL queries and persistence                                                                             |
-| `server/tests/integration/`         | API tests against PostgreSQL                                                                            |
-| `db/migrations/` and `db/seeds/`    | Schema changes and fictional local demo records                                                         |
+| File                                                                        | Responsibility                                                                                           |
+| --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `client/src/main.tsx`                                                       | Vite/React entry point and stylesheet import                                                             |
+| `client/src/App.tsx`                                                        | Sign-in and registration, session (shared between tabs), navigation by role, page in the address         |
+| `client/src/api.ts`                                                         | Typed `fetch` wrapper, bearer token, response/error handling, Bangladeshi money/date helpers             |
+| `client/src/types.ts`                                                       | TypeScript contracts for API entities and responses                                                      |
+| `client/src/ui.tsx`                                                         | Shared buttons, fields, cards, tables, alerts, dialogs, status labels, loading and empty states          |
+| `client/src/charts.tsx`, `chartMath.ts`                                     | The circles: `Ring` for one share, `Donut` for up to five parts with their numbers beside them           |
+| `client/src/BudgetRing.tsx`, `BalanceDonut.tsx`                             | How much of a budget is used; how many teachers are below zero, low or fine                              |
+| `client/src/notices.ts`, `NoticeBell.tsx`                                   | What needs attention for each role: the bell in the top bar and the counts in the menu                   |
+| `client/src/icons.tsx`                                                      | The icons, drawn as SVG; no icon font or emoji                                                           |
+| `client/src/pages/TeacherPages.tsx`                                         | Teacher overview, menu/cart/order submission, orders/cancellation and personal budget/ledger             |
+| `client/src/pages/OperationsPage.tsx`, `OrdersPage.tsx`, `orderActions.tsx` | Daily operations, the order list with printing, and the collect/deliver/adjust/cancel dialogs they share |
+| `client/src/pages/RoutinePage.tsx`, `ReportsPage.tsx`, `AccountPage.tsx`    | Delivery routine, reports, own account and password                                                      |
+| `client/src/pages/admin/`                                                   | Monthly budget, food locations, menus, users and policy settings                                         |
+| `client/src/format.ts`, `hooks.ts`                                          | Money, dates and plurals; loading data and running actions                                               |
+| `client/src/styles.css`                                                     | Responsive layout and component styling                                                                  |
+| `client/vite.config.ts`                                                     | Local development server and `/api` + `/health` proxies                                                  |
+| `server/src/routes/`                                                        | API paths and access-control guards                                                                      |
+| `server/src/controllers/`                                                   | Request parsing/validation and HTTP response selection                                                   |
+| `server/src/services/`                                                      | Business rules and transaction boundaries                                                                |
+| `server/src/models/`                                                        | SQL queries and persistence                                                                              |
+| `server/tests/integration/`                                                 | API tests against PostgreSQL                                                                             |
+| `db/migrations/` and `db/seeds/`                                            | Schema changes and fictional local demo records                                                          |
 
 ## 3. Run it locally
 
@@ -83,34 +89,42 @@ Open `http://localhost:5173`. Vite forwards `/api` and `/health` to the Express 
 
 ### Part A — Authentication and shared UI
 
-- Test teacher registration and login against `/api/auth/register` and `/api/auth/login`.
-- Confirm the response's access token is held in memory and sent as `Authorization: Bearer ...` by `api.ts`.
-- Check API health at `/health` and make sure failures appear as an error instead of silent zero values.
-- Keep the public registration path teacher-only. Staff/admin creation and permission updates belong to protected management routes.
+- Sign-in and registration use `/api/auth/login` and `/api/auth/register`.
+- `api.ts` sends the access token and reports a session that has ended or that
+  needs a new password, so `App.tsx` can react in one place.
+- Failures appear as an error instead of silent zero values.
 
 ### Part B — Teacher meal ordering
 
-- `TeacherOverview` reads budget periods, `/api/orders/mine`, and `/api/teacher/budget`.
+- `TeacherOverview` reads `/api/orders/mine`, `/api/teacher/budget` and today's `/api/delivery/routine`.
 - `TeacherMeals` reads `/api/locations`, then `/api/locations/:id/menu`, and submits to `POST /api/orders`.
 - `TeacherOrders` reads `/api/orders/mine` and uses `POST /api/orders/:id/cancel` for cancellation.
 - `TeacherBudget` reads `/api/teacher/budget` and `/api/teacher/budget/ledger`.
 - Never compute a payable total or remaining budget as an authority in the browser. The server revalidates item prices, cutoff, balance, and refund eligibility inside the business workflow.
 
-### Part C — Staff operations and reports
+### Part C — Operations and reports
 
-- `StaffOperations` reads `GET /api/staff/orders/grouped`, `GET /api/staff/orders`, and `GET /api/locations` for live operational data and filters.
-- Collection/delivery updates use `PATCH /api/staff/orders/:id/status`; item status updates use `PATCH /api/staff/order-items/:id/status` where relevant.
-- `StaffReports` reads `GET /api/staff/reports/daily` and, for permitted staff, `GET /api/staff/reports/budget`.
-- If a request fails, show the error/empty state. Do not create fallback metrics or pretend a failed response means zero orders or zero taka.
+- `OperationsPage` reads `GET /api/staff/orders/grouped`; `OrdersPage` reads `GET /api/staff/orders`.
+- Updates use `POST /api/staff/orders/collect`, `PATCH /api/staff/orders/:id/status` and `PATCH /api/staff/orders/:id/cost`.
+- `RoutinePage` uses `/api/delivery/routine` and `/api/delivery/days/:date`.
+- `ReportsPage` reads `/api/staff/reports/daily` and, for administrators, `/api/staff/reports/monthly`.
+- If a request fails, show the error. Never pretend a failed response means zero orders or zero taka.
 
 ### Part D — Management screens
 
-- Food locations use `/api/locations/manage/all` and the location create/update/deactivate endpoints.
-- Menus use `/api/staff/menu-items` and its create/update/deactivate endpoints.
-- User and permission management uses `/api/staff/users`; budget users come from `/api/staff/teachers`.
-- Budget periods, allocations, adjustments and ledger operations use `/api/staff/budget-periods`, `/api/staff/budgets/allocations`, `/api/staff/budgets/adjustments`, and `/api/staff/budgets/ledger`.
-- Settings use `/api/staff/settings` and `/api/staff/settings/:key`.
-- Keep buttons hidden or disabled according to the user's permissions, but remember that UI checks are only for usability: every protected API route must enforce the permission on the server too.
+- `BudgetPage` reads `/api/staff/budgets/monthly`; administrators also use the `allocations`, `cash`, `adjustments`, `debt-allowance` and `budget-requests` endpoints. Staff see it read-only.
+- Locations use `/api/locations`, menus `/api/staff/menu-items`, users `/api/staff/users`, settings `/api/staff/settings`.
+- Hiding buttons by role is only for usability: every protected API route must check the role on the server too.
+
+### Part E — How pages should look
+
+- Take colours and sizes from the variables at the top of `styles.css`. Navy is the site itself; amber, blue, green and red only stand for a state.
+- A state is always an icon and a word (`StatusPill`), never a colour alone. Staff see the work left ("To collect", "To deliver"), teachers see where the meal is ("Ordered", "On its way").
+- Lists of records are tables: `TableWrap stack` with a `data-label` on cells that need their column named when a row becomes a block. Use `stack="wide"` for tables with many columns, `useSort` for sortable headings, and `RowMenu` for what is rarely done to a row.
+- One solid button per area for the main action; the others are outlined.
+- A confirmation is `<Alert tone="success" onClose={…}>`: it pops up and goes away. Errors stay in the page until dealt with.
+- Something new that needs attention belongs in `notices.ts`, with a test in `client/tests/notices.test.ts`.
+- Use a circle only for a share of a whole, with the exact numbers next to it.
 
 ## 5. Verify changes
 
@@ -134,10 +148,10 @@ The integration suite intentionally uses PostgreSQL, not an in-memory database. 
 
 ## 6. How to add a feature safely
 
-1. Define the feature and its permission/business rule in `docs/policies.md` if it changes system behavior.
+1. Define the feature and its business rule in `docs/policies.md` if it changes system behavior.
 2. Add or adapt the SQL migration only if the schema genuinely needs to change. Do not edit old migrations already applied to a shared database.
 3. Implement the query in a model and transaction/business rules in a service; keep controllers focused on HTTP.
-4. Protect the route with server-side authentication/permission guards and validate all inputs.
+4. Protect the route with server-side authentication and role guards and validate all inputs.
 5. Add an integration test for success, invalid input, forbidden access, and important transaction/refund/budget cases.
 6. Add/extend the TypeScript response type in `client/src/types.ts`, then call the endpoint through `api.ts` from the right page.
 7. Provide loading, empty, success, and API error states. Avoid fabricated data or hard-coded aggregate metrics.
