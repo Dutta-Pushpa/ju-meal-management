@@ -1,6 +1,7 @@
 import type { Database } from '../db/pool.js';
 import { withTransaction } from '../db/pool.js';
-import { badRequest, notFound } from '../utils/errors.js';
+import { badRequest, conflict, notFound, unprocessable } from '../utils/errors.js';
+import { writeMoneyEntry } from './budget-admin.service.js';
 import { writeAudit } from '../models/audit.model.js';
 import * as requests from '../models/budget-request.model.js';
 import * as budget from '../models/budget.model.js';
@@ -13,28 +14,33 @@ export async function createBudgetRequest(
   input: {
     teacherId: number;
     requestType: BudgetRequestType;
-    amountPaisa: number;
+    amountMinor: number;
     reason: string;
   },
 ) {
-  if (!Number.isSafeInteger(input.amountPaisa) || input.amountPaisa <= 0) {
-    throw badRequest('amountPaisa must be a positive integer amount in paisa.');
-  }
-  const id = await requests.insertBudgetRequest(db, input);
-  await writeAudit(db, {
-    actorUserId: input.teacherId,
-    action: 'budget.request.created',
-    entityType: 'budget_request',
-    entityId: id,
-    metadata: {
-      requestType: input.requestType,
-      amountPaisa: input.amountPaisa,
-      reason: input.reason,
-    },
+  return withTransaction(db, async (tx) => {
+    // Locking the teacher makes a double click wait, so it finds the first one.
+    if (!(await budget.lockTeacher(tx, input.teacherId))) throw notFound('Teacher not found.');
+    if (await requests.hasPendingRequest(tx, input.teacherId, input.requestType)) {
+      throw conflict(
+        'REQUEST_ALREADY_PENDING',
+        'You already have a request of this kind waiting for a decision.',
+      );
+    }
+    const id = await requests.insertBudgetRequest(tx, input);
+    await writeAudit(tx, {
+      actorUserId: input.teacherId,
+      action: 'budget.request.created',
+      entityType: 'budget_request',
+      entityId: id,
+      metadata: {
+        requestType: input.requestType,
+        amountMinor: input.amountMinor,
+        reason: input.reason,
+      },
+    });
+    return (await requests.findBudgetRequest(tx, id))!;
   });
-  const row = await requests.findBudgetRequest(db, id);
-  if (!row) throw notFound('Budget request not found after creation.');
-  return row;
 }
 
 export async function listBudgetRequests(
@@ -49,10 +55,9 @@ export async function listBudgetRequests(
 }
 
 /**
- * Approve or reject a pending budget request. An approved budget_increase adds
- * the amount to the teacher's current Dhaka month budget as an adjustment
- * ledger entry; an approved debt_allowance raises the teacher's personal debt
- * headroom on top of the global policy.
+ * Approve or reject a pending budget request. An approved budget_increase is
+ * recorded as cash added to the current Dhaka month; an approved debt_allowance
+ * raises how far below zero this teacher may go.
  */
 export async function decideBudgetRequest(
   db: Database,
@@ -63,52 +68,38 @@ export async function decideBudgetRequest(
     actorUserId: number;
   },
 ) {
-  const existing = await requests.findBudgetRequest(db, input.requestId);
-  if (!existing) throw notFound('Budget request not found.');
-  if (existing.status !== 'pending') {
-    throw badRequest(`This request was already ${existing.status}.`);
-  }
-
   return withTransaction(db, async (tx) => {
+    const existing = await requests.findBudgetRequest(tx, input.requestId);
+    if (!existing) throw notFound('Budget request not found.');
     const decided = await requests.decideBudgetRequest(tx, input.requestId, {
       status: input.decision,
       decidedBy: input.actorUserId,
     });
     if (!decided) throw badRequest('This request was already decided.');
 
-    let ledgerEntryId: number | undefined;
-    let newDebtAllowancePaisa: number | undefined;
     if (input.decision === 'approved') {
-      if (existing.request_type === 'budget_increase') {
-        const { year, month } = currentDhakaMonth();
-        const entry = await budget.insertAdjustment(tx, {
-          teacherId: existing.teacher_id,
-          year,
-          month,
-          amountPaisa: Number(existing.amount_paisa),
-          actorUserId: input.actorUserId,
-          reason: `Budget request #${existing.id} approved${input.note ? `: ${input.note}` : ''}`,
-        });
-        ledgerEntryId = entry.id;
-        await writeAudit(tx, {
-          actorUserId: input.actorUserId,
-          action: 'budget.monthly.adjusted',
-          entityType: 'budget_ledger',
-          entityId: entry.id,
-          metadata: {
-            teacherId: existing.teacher_id,
-            year,
-            month,
-            amountPaisa: Number(existing.amount_paisa),
-            budgetRequestId: existing.id,
-          },
-        });
-      } else {
-        newDebtAllowancePaisa = await requests.addDebtAllowance(
-          tx,
-          existing.teacher_id,
-          Number(existing.amount_paisa),
+      const teacher = await budget.lockTeacher(tx, existing.teacher_id);
+      if (!teacher?.is_active) {
+        throw unprocessable(
+          'INVALID_STATUS_TRANSITION',
+          'This teacher is inactive, so the request can only be rejected.',
         );
+      }
+      if (existing.request_type === 'budget_increase') {
+        await writeMoneyEntry(
+          tx,
+          'topup',
+          {
+            ...currentDhakaMonth(),
+            teacherId: existing.teacher_id,
+            amountMinor: existing.amount_minor,
+            actorUserId: input.actorUserId,
+            reason: `Budget request #${existing.id} approved${input.note ? `: ${input.note}` : ''}`,
+          },
+          { budgetRequestId: existing.id },
+        );
+      } else {
+        await requests.addDebtAllowance(tx, existing.teacher_id, existing.amount_minor);
       }
     }
 
@@ -120,14 +111,11 @@ export async function decideBudgetRequest(
       metadata: {
         decision: input.decision,
         requestType: existing.request_type,
-        amountPaisa: Number(existing.amount_paisa),
+        amountMinor: existing.amount_minor,
         teacherId: existing.teacher_id,
         note: input.note ?? null,
       },
     });
-
-    const row = await requests.findBudgetRequest(tx, input.requestId);
-    if (!row) throw notFound('Budget request not found after decision.');
-    return { request: row, ledgerEntryId, newDebtAllowancePaisa };
+    return (await requests.findBudgetRequest(tx, input.requestId))!;
   });
 }

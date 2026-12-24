@@ -1,10 +1,10 @@
 import type { LocationRow } from '../models/location.model.js';
 import type { MenuItemRow } from '../models/menu.model.js';
 
-function presentPrice(amountPaisa: number) {
+function presentPrice(amountMinor: number) {
   return {
-    amountPaisa,
-    amountFormatted: `৳${(amountPaisa / 100).toFixed(2)}`,
+    amountMinor,
+    amountFormatted: `৳${(amountMinor / 100).toFixed(2)}`,
   };
 }
 
@@ -15,7 +15,7 @@ export function presentMenuItem(item: MenuItemRow) {
     name: item.name,
     description: item.description,
     category: item.category,
-    price: presentPrice(item.price_paisa),
+    price: presentPrice(item.price_minor),
     isAvailable: item.is_available,
     isActive: item.is_active,
   };
@@ -30,7 +30,7 @@ export function presentMenu(location: LocationRow, items: MenuItemRow[]) {
         name: item.name,
         description: item.description,
         category: item.category,
-        price: presentPrice(item.price_paisa),
+        price: presentPrice(item.price_minor),
         isAvailable: item.is_available,
       })),
     },

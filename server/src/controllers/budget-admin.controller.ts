@@ -2,36 +2,46 @@ import type { Request, Response } from 'express';
 import type { Database } from '../db/pool.js';
 import { currentUser } from '../middleware/auth.js';
 import { badRequest } from '../utils/errors.js';
-import { requireInt, requireObject, requireString } from '../utils/validation.js';
 import {
+  requireBoolean,
+  requireInt,
+  requireIsoDate,
+  requireObject,
+  requireString,
+} from '../utils/validation.js';
+import { presentMoney } from '../utils/money.js';
+import {
+  addCash,
   adjustBudget,
   allocateBudget,
+  allocateToRemaining,
+  changeDebtAllowance,
   createBudgetPeriod,
   getBudgetHistory,
   getBudgetLedger as getBudgetLedgerService,
   getMonthlySummary,
   getMonthTransactions,
+  MAX_ENTRY_MINOR,
 } from '../services/budget-admin.service.js';
 import {
   presentAllocation,
   presentBudgetEntry,
   presentMonthTransactions,
-  presentMonthlyBudgetRows,
+  presentMonthlyBudget,
   presentBudgetHistory,
 } from '../views/budget-admin.view.js';
 import { currentDhakaMonth } from '../utils/dhaka-month.js';
 
 const NAME_MAX_LENGTH = 100;
 const REASON_MAX_LENGTH = 500;
-const MAX_AMOUNT_PAISA = Number.MAX_SAFE_INTEGER;
 
 export function createPeriod(db: Database) {
   return async (req: Request, res: Response): Promise<void> => {
     const actor = currentUser(req);
     const body = requireObject(req.body ?? {}, 'body');
     const name = requireString(body['name'], 'name', { maxLength: NAME_MAX_LENGTH });
-    const startsOn = requireBusinessDate(body['startsOn'], 'startsOn');
-    const endsOn = requireBusinessDate(body['endsOn'], 'endsOn');
+    const startsOn = requireIsoDate(body['startsOn'], 'startsOn');
+    const endsOn = requireIsoDate(body['endsOn'], 'endsOn');
 
     if (endsOn < startsOn) throw badRequest('endsOn must be on or after startsOn.');
 
@@ -50,54 +60,91 @@ export function createPeriod(db: Database) {
   };
 }
 
+/** The part that allocations, cash and corrections have in common. */
+function readMoneyEntry(req: Request, options: { min: number; fallbackReason?: string }) {
+  const body = requireObject(req.body ?? {}, 'body');
+  const amountMinor = requireInt(body['amountMinor'], 'amountMinor', {
+    min: options.min,
+    max: MAX_ENTRY_MINOR,
+  });
+  if (amountMinor === 0) throw badRequest('amountMinor must not be zero.');
+  const reason = body['reason'] ?? options.fallbackReason;
+  return {
+    ...readYearMonth(body),
+    amountMinor,
+    reason: requireString(reason, 'reason', { maxLength: REASON_MAX_LENGTH }),
+    actorUserId: currentUser(req).id,
+  };
+}
+
+function readTeacherId(req: Request): number {
+  const body = requireObject(req.body ?? {}, 'body');
+  return requireInt(body['teacherId'], 'teacherId', { min: 1 });
+}
+
 export function allocate(db: Database) {
   return async (req: Request, res: Response): Promise<void> => {
-    const actor = currentUser(req);
-    const body = requireObject(req.body ?? {}, 'body');
     const result = await allocateBudget(db, {
-      teacherId: requireInt(body['teacherId'], 'teacherId', { min: 1 }),
-      year: requireInt(body['year'], 'year', { min: 2000, max: 2099 }),
-      month: requireInt(body['month'], 'month', { min: 1, max: 12 }),
-      amountPaisa: requireInt(body['amountPaisa'], 'amountPaisa', {
-        min: 1,
-        max: MAX_AMOUNT_PAISA,
-      }),
-      reason: requireString(body['reason'], 'reason', { maxLength: REASON_MAX_LENGTH }),
-      actorUserId: actor.id,
+      ...readMoneyEntry(req, { min: 1, fallbackReason: 'Monthly allocation' }),
+      teacherId: readTeacherId(req),
     });
     res.status(201).json({ data: presentAllocation(result) });
   };
 }
 
-export function adjust(db: Database) {
+/** POST /staff/budgets/allocations/remaining: one amount for everyone without one. */
+export function allocateRemaining(db: Database) {
   return async (req: Request, res: Response): Promise<void> => {
-    const actor = currentUser(req);
-    const body = requireObject(req.body ?? {}, 'body');
-    const amountPaisa = requireInt(body['amountPaisa'], 'amountPaisa', {
-      min: -MAX_AMOUNT_PAISA,
-      max: MAX_AMOUNT_PAISA,
-    });
-    if (amountPaisa === 0) throw badRequest('amountPaisa must not be zero.');
-    const { year, month } = readYearMonth(body);
+    const input = readMoneyEntry(req, { min: 1, fallbackReason: 'Monthly allocation' });
+    const { teacherIds } = await allocateToRemaining(db, input);
+    res.status(201).json({ data: { allocatedCount: teacherIds.length, teacherIds } });
+  };
+}
 
-    const entry = await adjustBudget(db, {
-      teacherId: requireInt(body['teacherId'], 'teacherId', { min: 1 }),
-      year,
-      month,
-      amountPaisa,
-      reason: requireString(body['reason'], 'reason', { maxLength: REASON_MAX_LENGTH }),
-      actorUserId: actor.id,
+/** POST /staff/budgets/cash: money a teacher paid in. */
+export function topUp(db: Database) {
+  return async (req: Request, res: Response): Promise<void> => {
+    const entry = await addCash(db, {
+      ...readMoneyEntry(req, { min: 1, fallbackReason: 'Cash paid in' }),
+      teacherId: readTeacherId(req),
     });
     res.status(201).json({ data: presentBudgetEntry(entry) });
   };
 }
 
-/** GET /staff/budgets/monthly?year&month — the monthly planning table. */
+export function adjust(db: Database) {
+  return async (req: Request, res: Response): Promise<void> => {
+    const { allowNegative } = requireObject(req.body ?? {}, 'body');
+    const entry = await adjustBudget(db, {
+      ...readMoneyEntry(req, { min: -MAX_ENTRY_MINOR }),
+      teacherId: readTeacherId(req),
+      allowNegative:
+        allowNegative === undefined ? false : requireBoolean(allowNegative, 'allowNegative'),
+    });
+    res.status(201).json({ data: presentBudgetEntry(entry) });
+  };
+}
+
+/** PUT /staff/budgets/debt-allowance: how far below zero one teacher may go. */
+export function putDebtAllowance(db: Database) {
+  return async (req: Request, res: Response): Promise<void> => {
+    const body = requireObject(req.body ?? {}, 'body');
+    const teacherId = readTeacherId(req);
+    const amountMinor = requireInt(body['amountMinor'], 'amountMinor', {
+      min: 0,
+      max: MAX_ENTRY_MINOR,
+    });
+    await changeDebtAllowance(db, { teacherId, amountMinor, actorUserId: currentUser(req).id });
+    res.status(200).json({ data: { teacherId, debtAllowance: presentMoney(amountMinor) } });
+  };
+}
+
+/** GET /staff/budgets/monthly?year&month: the monthly budget table and its totals. */
 export function getMonthlyBudget(db: Database) {
   return async (req: Request, res: Response): Promise<void> => {
-    const { year, month } = readYearMonth(req.query);
-    const rows = await getMonthlySummary(db, year, month);
-    res.status(200).json(presentMonthlyBudgetRows(rows));
+    const at = readYearMonth(req.query);
+    const rows = await getMonthlySummary(db, at.year, at.month);
+    res.status(200).json(presentMonthlyBudget(rows, at));
   };
 }
 
@@ -171,18 +218,6 @@ function readYearMonthInt(raw: unknown, name: string, min: number, max: number):
     throw badRequest(`${name} must be a positive integer.`);
   }
   return requireInt(Number(raw), name, { min, max });
-}
-
-function requireBusinessDate(value: unknown, field: string): string {
-  const date = requireString(value, field);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-    throw badRequest(`${field} must be a valid date in YYYY-MM-DD format.`);
-  }
-  const parsed = new Date(`${date}T00:00:00.000Z`);
-  if (Number.isNaN(parsed.valueOf()) || parsed.toISOString().slice(0, 10) !== date) {
-    throw badRequest(`${field} must be a valid date in YYYY-MM-DD format.`);
-  }
-  return date;
 }
 
 function readQueryInt(req: Request, key: string): number {

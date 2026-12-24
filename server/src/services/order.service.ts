@@ -1,8 +1,9 @@
-import { withTransaction, type Database } from '../db/pool.js';
+import { withTransaction, type Database, type Queryable } from '../db/pool.js';
 import type { OrderItemInput, OrderQueryFilters } from '../models/order.model.js';
 import * as orders from '../models/order.model.js';
 import { internal, notFound, unprocessable } from '../utils/errors.js';
 import { writeAudit } from '../models/audit.model.js';
+import { formatMoney } from '../utils/money.js';
 
 export interface PlaceOrderInput {
   teacherId: number;
@@ -11,7 +12,7 @@ export interface PlaceOrderInput {
   idempotencyKey: string;
   items: OrderItemInput[];
   alternativeItemName?: string | null;
-  alternativeUnitPricePaisa?: number | null;
+  alternativeUnitPriceMinor?: number | null;
 }
 
 export async function placeOrder(db: Database, input: PlaceOrderInput) {
@@ -55,9 +56,9 @@ export async function placeOrder(db: Database, input: PlaceOrderInput) {
       }
 
       const byId = new Map(pricedItems.map((item) => [item.id, item]));
-      const totalPaisa = input.items.reduce((sum, line) => {
+      const totalMinor = input.items.reduce((sum, line) => {
         const item = byId.get(line.menuItemId)!;
-        const lineTotal = item.price_paisa * line.quantity;
+        const lineTotal = item.price_minor * line.quantity;
         if (!Number.isSafeInteger(lineTotal) || !Number.isSafeInteger(sum + lineTotal)) {
           throw unprocessable(
             'BUDGET_INSUFFICIENT',
@@ -77,42 +78,21 @@ export async function placeOrder(db: Database, input: PlaceOrderInput) {
         orderMonth,
       );
 
-      const debtPolicy = await orders.getDebtPolicy(tx);
-      // A teacher's approved debt-allowance requests add extra headroom on top
-      // of the global maximum debt.
-      const teacherAllowance = await orders.getTeacherDebtAllowance(tx, input.teacherId);
-      const effectiveMaxDebt = debtPolicy.maxDebtPaisa + teacherAllowance;
-
-      if (totalPaisa > available) {
-        if (!debtPolicy.negativeBalanceAllowed) {
-          throw unprocessable('BUDGET_INSUFFICIENT', 'Order total exceeds the available balance.');
-        }
-        const resultingDebt = totalPaisa - available;
-        if (effectiveMaxDebt > 0 && resultingDebt > effectiveMaxDebt) {
-          throw unprocessable(
-            'BUDGET_INSUFFICIENT',
-            `Order total exceeds the permitted maximum debt limit of ৳${(effectiveMaxDebt / 100).toFixed(2)}.`,
-          );
-        }
-        if (debtPolicy.maxAdditionalOrders > 0) {
-          const currentDebtOrders = await orders.countDebtOrders(tx, input.teacherId);
-          if (currentDebtOrders >= debtPolicy.maxAdditionalOrders) {
-            throw unprocessable(
-              'BUDGET_INSUFFICIENT',
-              `Permitted additional order limit (${debtPolicy.maxAdditionalOrders}) exceeded.`,
-            );
-          }
-        }
+      if (totalMinor > available) {
+        await assertDebtPermitted(tx, input.teacherId, totalMinor - available, {
+          year: orderYear,
+          month: orderMonth,
+        });
       }
 
       const orderId = await orders.createOrder(tx, {
         teacherId: input.teacherId,
         orderDate: input.orderDate,
         locationId: input.foodLocationId,
-        totalPaisa,
+        totalMinor,
         idempotencyKey: input.idempotencyKey,
         alternativeItemName: input.alternativeItemName ?? null,
-        alternativeUnitPricePaisa: input.alternativeUnitPricePaisa ?? null,
+        alternativeUnitPriceMinor: input.alternativeUnitPriceMinor ?? null,
       });
       for (const line of input.items) {
         await orders.createOrderItem(tx, orderId, byId.get(line.menuItemId)!, line);
@@ -121,7 +101,7 @@ export async function placeOrder(db: Database, input: PlaceOrderInput) {
         teacherId: input.teacherId,
         periodId,
         orderId,
-        totalPaisa,
+        totalMinor,
         year: orderYear,
         month: orderMonth,
       });
@@ -130,6 +110,45 @@ export async function placeOrder(db: Database, input: PlaceOrderInput) {
     },
     'SERIALIZABLE',
   );
+}
+
+/**
+ * Decide whether an order may leave the teacher `debtMinor` below zero.
+ *
+ * A personal allowance, which an administrator approved for this teacher, always
+ * counts and has no limit on the number of orders. Debt beyond it needs the
+ * general policy: borrowing switched on, the total within the maximum, and fewer
+ * debt orders than permitted since the balance was last clear. A limit of zero
+ * means none, never unlimited.
+ */
+async function assertDebtPermitted(
+  tx: Queryable,
+  teacherId: number,
+  debtMinor: number,
+  at: { year: number; month: number },
+): Promise<void> {
+  const allowance = await orders.getTeacherDebtAllowance(tx, teacherId);
+  if (debtMinor <= allowance) return;
+
+  const policy = await orders.getDebtPolicy(tx);
+  const generalDebt =
+    policy.negativeBalanceAllowed && policy.maxAdditionalOrders > 0 ? policy.maxDebtMinor : 0;
+  const limit = allowance + generalDebt;
+  if (limit === 0) {
+    throw unprocessable('BUDGET_INSUFFICIENT', 'Order total exceeds the available balance.');
+  }
+  if (debtMinor > limit) {
+    throw unprocessable(
+      'BUDGET_INSUFFICIENT',
+      `This order would leave you ${formatMoney(debtMinor)} below zero. The most you may owe is ${formatMoney(limit)}.`,
+    );
+  }
+  if ((await orders.countDebtOrders(tx, teacherId, at)) >= policy.maxAdditionalOrders) {
+    throw unprocessable(
+      'BUDGET_INSUFFICIENT',
+      `You have already placed the ${policy.maxAdditionalOrders} order(s) permitted while below zero. Add cash to your balance to order again.`,
+    );
+  }
 }
 
 async function loadOrder(db: Parameters<typeof orders.findOrder>[0], id: number) {
@@ -210,7 +229,7 @@ export async function cancelOrder(
       year: debit.year ?? undefined,
       month: debit.month ?? undefined,
       orderId: order.id,
-      amountPaisa: order.total_paisa,
+      amountMinor: order.total_minor,
       reason,
       actorId: input.actorId,
     });

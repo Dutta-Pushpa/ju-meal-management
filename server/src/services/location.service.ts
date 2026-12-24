@@ -1,4 +1,5 @@
-import type { Database } from '../db/pool.js';
+import { withTransaction, type Database, type Queryable } from '../db/pool.js';
+import { todayInDhaka } from '../utils/dhaka-month.js';
 import { conflict, notFound } from '../utils/errors.js';
 import { isUniqueViolation } from '../utils/pg-errors.js';
 import { writeAudit } from '../models/audit.model.js';
@@ -9,14 +10,12 @@ import type { LocationRow } from '../models/location.model.js';
  * Food-location rules.
  *
  * Locations are never permanently deleted because historical orders may
- * reference them. Deactivation is refused while a location has blocking
- * orders in the current budget period.
+ * reference them. Deactivation is refused while orders for today or later still
+ * have to be delivered from there.
  */
 
 export interface LocationDeps {
   db: Database;
-  /** Application timezone, used to resolve the current budget period. */
-  timezone: string;
 }
 
 export interface CreateLocationInput {
@@ -83,45 +82,32 @@ export async function updateLocation(
   patch: UpdateLocationInput,
   actorUserId: number,
 ): Promise<LocationRow> {
-  // Look up the row regardless of active state, so administrators can
-  // edit or reactivate locations hidden from normal read operations.
-  const existing = await locations.findLocationById(deps.db, id);
-
-  if (!existing) {
-    throw notFound('No location with that id.');
-  }
-
-  // Prevent deactivation when blocking orders exist in the current period.
-  // Setting an already-inactive location to inactive again is a no-op.
-  if (patch.isActive === false && existing.is_active) {
-    await assertNoBlockingOrders(deps, existing);
-  }
-
-  let updated: LocationRow | undefined;
-
   try {
-    updated = await locations.updateLocation(deps.db, id, patch);
+    return await withTransaction(deps.db, async (tx) => {
+      // Whatever its state, so administrators can edit or reactivate locations
+      // that normal reads hide.
+      const existing = await locations.lockLocation(tx, id);
+      if (!existing) throw notFound('No location with that id.');
+
+      const closing = patch.isActive === false && existing.is_active;
+      if (closing) await assertNoOpenOrders(tx, id);
+
+      const updated = (await locations.updateLocation(tx, id, patch))!;
+      await writeAudit(tx, {
+        actorUserId,
+        action: closing ? 'location.deactivated' : 'location.updated',
+        entityType: 'food_location',
+        entityId: id,
+        metadata: { name: updated.name, fields: Object.keys(patch).sort() },
+      });
+      return updated;
+    });
   } catch (error) {
     if (isUniqueViolation(error, 'food_locations_name_unique')) {
       throw conflict('LOCATION_ALREADY_EXISTS', 'A location with that name already exists.');
     }
-
     throw error;
   }
-
-  if (!updated) {
-    throw notFound('No location with that id.');
-  }
-
-  await writeAudit(deps.db, {
-    actorUserId,
-    action: 'location.updated',
-    entityType: 'food_location',
-    entityId: updated.id,
-    metadata: { fields: Object.keys(patch).sort() },
-  });
-
-  return updated;
 }
 
 /**
@@ -135,48 +121,16 @@ export async function deactivateLocation(
   actorUserId: number,
 ): Promise<LocationRow> {
   const existing = await locations.findLocationById(deps.db, id);
-
-  if (!existing) {
-    throw notFound('No location with that id.');
-  }
-
-  if (!existing.is_active) {
-    return existing;
-  }
-
-  await assertNoBlockingOrders(deps, existing);
-
-  const updated = await locations.updateLocation(deps.db, id, { isActive: false });
-
-  if (!updated) {
-    throw notFound('No location with that id.');
-  }
-
-  await writeAudit(deps.db, {
-    actorUserId,
-    action: 'location.deactivated',
-    entityType: 'food_location',
-    entityId: updated.id,
-    metadata: { name: existing.name },
-  });
-
-  return updated;
+  if (existing && !existing.is_active) return existing;
+  return updateLocation(deps, id, { isActive: false }, actorUserId);
 }
 
-/**
- * Refuse deactivation when non-cancelled orders exist in the current period.
- */
-async function assertNoBlockingOrders(deps: LocationDeps, location: LocationRow): Promise<void> {
-  const count = await locations.countBlockingOrdersInCurrentPeriod(
-    deps.db,
-    location.id,
-    deps.timezone,
-  );
-
+async function assertNoOpenOrders(tx: Queryable, locationId: number): Promise<void> {
+  const count = await locations.countOpenOrders(tx, locationId, todayInDhaka());
   if (count > 0) {
     throw conflict(
       'LOCATION_HAS_ACTIVE_ORDERS',
-      'This location has orders in the current period and cannot be deactivated.',
+      `This location still has ${count} order(s) to deliver. Deliver or cancel them first.`,
     );
   }
 }

@@ -1,6 +1,6 @@
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { type Role } from '@ju/shared';
-import { forbidden, unauthorized } from '../utils/errors.js';
+import { AppError, forbidden, unauthorized } from '../utils/errors.js';
 import { tokenFromHeader } from '../utils/token.js';
 import { type AuthUser, resolveToken } from '../services/auth.service.js';
 import type { Queryable } from '../db/pool.js';
@@ -27,6 +27,8 @@ declare global {
 export interface AuthMiddlewareDeps {
   db: Queryable;
   jwtSecret: string;
+  /** Let a user through who still has to replace a password an admin chose. */
+  allowPendingPasswordChange?: boolean;
 }
 
 /**
@@ -45,6 +47,13 @@ export function requireAuth(deps: AuthMiddlewareDeps): RequestHandler {
 
     resolveToken(deps.db, token, deps.jwtSecret)
       .then((user) => {
+        if (user.mustChangePassword && !deps.allowPendingPasswordChange) {
+          throw new AppError({
+            code: 'PASSWORD_CHANGE_REQUIRED',
+            message: 'Choose a new password before continuing.',
+            status: 403,
+          });
+        }
         req.auth = user;
         next();
       })
@@ -72,7 +81,7 @@ export function optionalAuth(deps: AuthMiddlewareDeps): RequestHandler {
 
     resolveToken(deps.db, token, deps.jwtSecret)
       .then((user) => {
-        req.auth = user;
+        if (!user.mustChangePassword) req.auth = user;
         next();
       })
       // A rejected or expired token does not fail the route. The request

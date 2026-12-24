@@ -15,6 +15,7 @@ import {
   getMyOrders,
   placeOrder,
 } from '../services/order.service.js';
+import { listSettings } from '../services/settings.service.js';
 import type { OrderItemInput } from '../models/order.model.js';
 import { presentOrder } from '../views/order.view.js';
 
@@ -39,14 +40,17 @@ export function createOrder(deps: { db: Database }) {
     // Optional fallback dish: what the teacher accepts if their first choice is
     // unavailable. Name and price must be provided together.
     let alternativeItemName: string | null = null;
-    let alternativeUnitPricePaisa: number | null = null;
-    if (body['alternativeItemName'] !== undefined || body['alternativeUnitPricePaisa'] !== undefined) {
+    let alternativeUnitPriceMinor: number | null = null;
+    if (
+      body['alternativeItemName'] !== undefined ||
+      body['alternativeUnitPriceMinor'] !== undefined
+    ) {
       alternativeItemName = requireString(body['alternativeItemName'], 'alternativeItemName', {
         maxLength: 200,
       });
-      alternativeUnitPricePaisa = requireInt(
-        body['alternativeUnitPricePaisa'],
-        'alternativeUnitPricePaisa',
+      alternativeUnitPriceMinor = requireInt(
+        body['alternativeUnitPriceMinor'],
+        'alternativeUnitPriceMinor',
         { min: 1 },
       );
     }
@@ -57,11 +61,24 @@ export function createOrder(deps: { db: Database }) {
       idempotencyKey: requireString(body['idempotencyKey'], 'idempotencyKey', { maxLength: 200 }),
       items,
       alternativeItemName,
-      alternativeUnitPricePaisa,
+      alternativeUnitPriceMinor,
     });
     res
       .status(result.replayed ? 200 : 201)
       .json({ data: presentOrder(result.order, result.items) });
+  };
+}
+
+/** GET /api/orders/deadlines: until when a teacher may order and cancel today. */
+export function getDeadlines(db: Database) {
+  return async (_req: Request, res: Response): Promise<void> => {
+    const settings = new Map((await listSettings(db)).map((row) => [row.key, row.value]));
+    res.status(200).json({
+      data: {
+        orderBy: settings.get('order_placement_deadline'),
+        cancelBy: settings.get('order_cancellation_deadline'),
+      },
+    });
   };
 }
 

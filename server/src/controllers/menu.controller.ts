@@ -35,7 +35,7 @@ export function createMenuItem(db: Database) {
         name: requireString(body['name'], 'name', { minLength: 1, maxLength: NAME_MAX_LENGTH }),
         description: optionalText(body['description'], 'description', DESCRIPTION_MAX_LENGTH),
         category: optionalText(body['category'], 'category', CATEGORY_MAX_LENGTH),
-        pricePaisa: requireInt(body['pricePaisa'], 'pricePaisa', {
+        priceMinor: requireInt(body['priceMinor'], 'priceMinor', {
           min: 1,
           max: Number.MAX_SAFE_INTEGER,
         }),
@@ -71,8 +71,8 @@ export function updateMenuItem(db: Database) {
     if (has(body, 'category')) {
       patch.category = optionalText(body['category'], 'category', CATEGORY_MAX_LENGTH);
     }
-    if (has(body, 'pricePaisa')) {
-      patch.pricePaisa = requireInt(body['pricePaisa'], 'pricePaisa', {
+    if (has(body, 'priceMinor')) {
+      patch.priceMinor = requireInt(body['priceMinor'], 'priceMinor', {
         min: 1,
         max: Number.MAX_SAFE_INTEGER,
       });

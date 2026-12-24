@@ -2,16 +2,17 @@ import type { Request, Response } from 'express';
 import { ROLES } from '@ju/shared';
 import type { Database } from '../db/pool.js';
 import {
-  isValidEmail,
+  changePassword as changePasswordService,
   login as loginService,
   logout as logoutService,
   registerUser,
+  requireEmail,
   type AuthDeps,
   type AuthUser,
 } from '../services/auth.service.js';
 import { currentUser } from '../middleware/auth.js';
 import { tokenFromHeader } from '../utils/token.js';
-import { badRequest, forbidden, unauthorized } from '../utils/errors.js';
+import { forbidden, unauthorized } from '../utils/errors.js';
 import { requireEnum, requireString, ValidationError } from '../utils/validation.js';
 import { presentLogin, presentUser } from '../views/auth.view.js';
 
@@ -56,37 +57,28 @@ export function register(deps: AuthControllerDeps) {
       minLength: 1,
       maxLength: 200,
     });
-    const email = requireString(readBody(req, 'email'), 'email', { maxLength: 254 });
-    const password = readBody(req, 'password');
+    const email = requireEmail(readBody(req, 'email'));
+    const password = requirePassword(readBody(req, 'password'), 'password');
     const role = requireEnum(readBody(req, 'role') ?? 'TEACHER', 'role', ROLES);
+    const designationInput = readBody(req, 'designation');
+    const designation =
+      designationInput === undefined || designationInput === null
+        ? null
+        : requireString(designationInput, 'designation', { maxLength: 200 });
     const adminKeyInput = readBody(req, 'adminKey');
     const adminKey = typeof adminKeyInput === 'string' ? adminKeyInput : null;
 
-    if (!isValidEmail(email)) {
-      throw new ValidationError([
-        { field: 'email', issue: 'invalid_format', message: 'email is not a valid address' },
-      ]);
+    // Creating accounts for other people is the administrator's job. The service
+    // checks the admin key for anonymous STAFF and ADMIN registrations.
+    if (actor && actor.role !== 'ADMIN') {
+      throw forbidden('Only an administrator may create accounts.');
     }
 
-    if (typeof password !== 'string') {
-      throw new ValidationError([
-        { field: 'password', issue: 'invalid_type', message: 'password must be a string' },
-      ]);
-    }
-
-    // Public self-registration allows teacher and staff accounts. ADMIN always
-    // requires the shared admin key, validated server-side by the service.
-    if (!actor && role === 'ADMIN' && !adminKey) {
-      throw forbidden('The admin key is required to register an administrator account.');
-    }
-
-    // A staff member with users:create may create teacher accounts, but only an
-    // administrator may create another staff member or an administrator.
-    if (actor && actor.role !== 'ADMIN' && role !== 'TEACHER') {
-      throw badRequest('Only an administrator may create staff or admin accounts.');
-    }
-
-    const user = await registerUser(deps, { fullName, email, password, role, adminKey }, actor);
+    const user = await registerUser(
+      deps,
+      { fullName, email, password, role, designation, adminKey },
+      actor,
+    );
 
     res.status(201).json({ data: presentUser(user) });
   };
@@ -96,18 +88,28 @@ export function register(deps: AuthControllerDeps) {
 export function login(deps: AuthControllerDeps) {
   return async (req: Request, res: Response): Promise<void> => {
     const email = requireString(readBody(req, 'email'), 'email', { maxLength: 254 });
-    const password = readBody(req, 'password');
+    const password = requirePassword(readBody(req, 'password'), 'password');
     const roleInput = readBody(req, 'role');
     const role = typeof roleInput === 'string' ? roleInput : null;
 
-    if (typeof password !== 'string') {
-      throw new ValidationError([
-        { field: 'password', issue: 'invalid_type', message: 'password must be a string' },
-      ]);
-    }
-
     const result = await loginService(deps, { email, password, role }, requestMeta(req));
 
+    res.status(200).json(presentLogin(presentUser(result.user), result.token));
+  };
+}
+
+/** POST /api/auth/password: the signed-in user picks a new password. */
+export function changePassword(deps: AuthControllerDeps) {
+  return async (req: Request, res: Response): Promise<void> => {
+    const result = await changePasswordService(
+      deps,
+      {
+        userId: currentUser(req).id,
+        currentPassword: requirePassword(readBody(req, 'currentPassword'), 'currentPassword'),
+        newPassword: requirePassword(readBody(req, 'newPassword'), 'newPassword'),
+      },
+      requestMeta(req),
+    );
     res.status(200).json(presentLogin(presentUser(result.user), result.token));
   };
 }
@@ -134,6 +136,16 @@ export function me() {
 
     res.status(200).json({ data: presentUser(user) });
   };
+}
+
+/** Passwords are taken exactly as typed: never trimmed. */
+function requirePassword(value: unknown, field: string): string {
+  if (typeof value !== 'string') {
+    throw new ValidationError([
+      { field, issue: 'invalid_type', message: `${field} must be a string` },
+    ]);
+  }
+  return value;
 }
 
 function readBody(req: Request, field: string): unknown {

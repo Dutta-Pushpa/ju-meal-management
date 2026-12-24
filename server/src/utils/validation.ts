@@ -280,7 +280,13 @@ export function requireString(
   return trimmed;
 }
 
-/** Throw unless `value` is an integer within range. */
+/**
+ * Throw unless `value` is an integer within range.
+ *
+ * Without an explicit `max` the limit is the largest safe integer. Anything
+ * bigger has already lost precision, and PostgreSQL rejects it as out of range
+ * for bigint, which would surface as a 500.
+ */
 export function requireInt(
   value: unknown,
   field: string,
@@ -298,9 +304,11 @@ export function requireInt(
     ]);
   }
 
-  if (options.max !== undefined && value > options.max) {
+  const max = options.max ?? Number.MAX_SAFE_INTEGER;
+
+  if (value > max) {
     throw new ValidationError([
-      { field, issue: 'too_big', message: `${field} must be at most ${options.max}` },
+      { field, issue: 'too_big', message: `${field} must be at most ${max}` },
     ]);
   }
 
@@ -352,7 +360,14 @@ export function requireObject(value: unknown, field: string): Record<string, unk
 export function requireIsoDate(value: unknown, field: string): string {
   const text = requireString(value, field);
 
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(text) || Number.isNaN(Date.parse(`${text}T00:00:00Z`))) {
+  // Writing the parsed date back catches days that do not exist, such as
+  // 30 February, which the parser rolls over into the next month.
+  const parsed = new Date(`${text}T00:00:00.000Z`);
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(text) ||
+    Number.isNaN(parsed.valueOf()) ||
+    parsed.toISOString().slice(0, 10) !== text
+  ) {
     throw new ValidationError([
       { field, issue: 'invalid_format', message: `${field} must be a date in YYYY-MM-DD format` },
     ]);

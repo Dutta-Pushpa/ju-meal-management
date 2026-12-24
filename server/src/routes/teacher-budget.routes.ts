@@ -14,9 +14,10 @@ export function createTeacherBudgetRouter(deps: { db: Database; jwtSecret: strin
   const allowed = requireRole('TEACHER', 'STAFF', 'ADMIN');
   router.get('/budget-periods', auth, allowed, getBudgetPeriods(deps.db));
   router.get('/budget', auth, allowed, getBudget(deps.db));
-  router.get('/budget/ledger', auth, allowed, getLedger(deps.db));
-  // Budget / debt-allowance requests: teachers submit, everyone may list their own.
-  router.post('/budget-requests', auth, allowed, createRequest(deps.db));
-  router.get('/budget-requests', auth, allowed, listMyRequests(deps.db));
+  router.get('/budget/ledger', auth, requireRole('TEACHER', 'ADMIN'), getLedger(deps.db));
+  // Only a teacher has a budget to ask for more of.
+  const teacher = requireRole('TEACHER');
+  router.post('/budget-requests', auth, teacher, createRequest(deps.db));
+  router.get('/budget-requests', auth, teacher, listMyRequests(deps.db));
   return router;
 }

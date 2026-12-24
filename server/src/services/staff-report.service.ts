@@ -2,28 +2,35 @@ import type { Database } from '../db/pool.js';
 import { notFound } from '../utils/errors.js';
 import * as reports from '../models/staff-report.model.js';
 import * as budgets from '../models/budget.model.js';
+import type { TeacherMonthlyBalanceRow } from '../models/budget.model.js';
+import { listDeliveryDays } from '../models/delivery.model.js';
+import { monthsEndingAt } from '../utils/dhaka-month.js';
 
 export async function getDailyReport(db: Database, date: string) {
-  const totals = await reports.getDailyTotals(db, date);
-  const grandTotal = totals.find((row) => row.is_total === 1);
-  const locations = totals.filter((row) => row.location_id !== null);
-  const statusCounts = await reports.getDailyStatusCounts(db, date);
+  const [totals, statusCounts, deliveryDays] = await Promise.all([
+    reports.getDailyTotals(db, date),
+    reports.getDailyStatusCounts(db, date),
+    listDeliveryDays(db, date, date),
+  ]);
   const count = (statuses: string[]) =>
     statusCounts
       .filter((row) => statuses.includes(row.status))
       .reduce((sum, row) => sum + row.count, 0);
-  const delivered = statusCounts.find((row) => row.status === 'DELIVERED');
   return {
     date,
-    locations,
-    dailyTotalPaisa: grandTotal?.total_paisa ?? 0,
+    deliveryDay: deliveryDays[0]!,
+    locations: totals.filter((row) => row.location_id !== null),
+    dailyTotalMinor: totals.find((row) => row.is_total === 1)?.total_minor ?? 0,
     statusSummary: {
-      total: statusCounts.reduce((sum, row) => sum + row.count, 0),
-      pending: count(['PENDING']),
-      processing: count(['ACCEPTED', 'CONFIRMED', 'COLLECTED']),
+      total: count(statusCounts.map((row) => row.status)),
+      // Orders are born CONFIRMED, so that is what "waiting for collection"
+      // means; PENDING and ACCEPTED only exist in historical data.
+      pending: count(['PENDING', 'ACCEPTED', 'CONFIRMED']),
+      processing: count(['COLLECTED']),
       delivered: count(['DELIVERED']),
       cancelled: count(['CANCELLED']),
-      spendingOnDeliveredPaisa: delivered?.total_paisa ?? 0,
+      spendingOnDeliveredMinor:
+        statusCounts.find((row) => row.status === 'DELIVERED')?.total_minor ?? 0,
     },
   };
 }
@@ -33,96 +40,60 @@ export async function getBudgetReport(db: Database, periodId: number) {
   return reports.listTeacherBudgetReport(db, periodId);
 }
 
+/** One teacher in one month: the balance of the month and the orders in it. */
+export interface MonthlyTeacherReportRow {
+  balance: TeacherMonthlyBalanceRow;
+  orders: {
+    total: number;
+    pending: number;
+    processing: number;
+    delivered: number;
+    cancelled: number;
+  };
+  deliveredSpendingMinor: number;
+}
+
 export interface MonthlyTeacherReportMonth {
   year: number;
   month: number;
   label: string;
-  teachers: Array<{
-    teacherId: number;
-    teacherName: string;
-    allocatedPaisa: number;
-    adjustedPaisa: number;
-    carryForwardPaisa: number;
-    spentPaisa: number;
-    refundedPaisa: number;
-    remainingPaisa: number;
-    totalOrders: number;
-    pendingOrders: number;
-    processingOrders: number;
-    deliveredOrders: number;
-    cancelledOrders: number;
-    deliveredSpendingPaisa: number;
-  }>;
+  teachers: MonthlyTeacherReportRow[];
 }
 
-const MONTH_LABELS = [
-  'January',
-  'February',
-  'March',
-  'April',
-  'May',
-  'June',
-  'July',
-  'August',
-  'September',
-  'October',
-  'November',
-  'December',
-];
-
 /**
- * Monthly teacher report for the six months ending at the anchor month: budget
- * state (allocation, adjustments, carry-forward, spending, remaining/debt)
- * combined with order counts by status per teacher per month.
+ * The six months ending at the given one. The balances come from the same query
+ * as the monthly budget page, so the two can never disagree.
  */
 export async function getMonthlyTeacherReport(
   db: Database,
   anchorYear: number,
   anchorMonth: number,
 ): Promise<MonthlyTeacherReportMonth[]> {
-  const months: Array<{ year: number; month: number; label: string }> = [];
-  for (let offset = 5; offset >= 0; offset -= 1) {
-    const year = anchorMonth - offset < 1 ? anchorYear - 1 : anchorYear;
-    const month = ((anchorMonth - offset - 1 + 12) % 12) + 1;
-    months.push({
-      year,
-      month,
-      label: `${MONTH_LABELS[month - 1]} ${year}`,
-    });
-  }
+  const window = monthsEndingAt(anchorYear, anchorMonth, 6);
+  const [stats, ...balances] = await Promise.all([
+    reports.getMonthlyOrderStats(db, anchorYear, anchorMonth),
+    ...window.map((at) => budgets.findMonthlyTeacherBalances(db, at.year, at.month)),
+  ]);
+  const statsByKey = new Map(stats.map((row) => [`${row.ym}:${row.teacher_id}`, row]));
 
-  const stats = await reports.getMonthlyOrderStats(db, anchorYear, anchorMonth);
-  const statsByKey = new Map<string, reports.MonthlyOrderStatsRow>();
-  for (const row of stats) statsByKey.set(`${row.ym}:${row.teacher_id}`, row);
-
-  const result: MonthlyTeacherReportMonth[] = [];
-  for (const window of months) {
-    const balances = await budgets.findMonthlyTeacherBalances(db, window.year, window.month);
-    const ym = `${window.year}-${String(window.month).padStart(2, '0')}`;
-    result.push({
-      year: window.year,
-      month: window.month,
-      label: window.label,
-      teachers: balances.map((balance) => {
+  return window.map((at, position) => {
+    const ym = `${at.year}-${String(at.month).padStart(2, '0')}`;
+    return {
+      ...at,
+      teachers: balances[position]!.map((balance) => {
         const stat = statsByKey.get(`${ym}:${balance.teacher_id}`);
         return {
-          teacherId: balance.teacher_id,
-          teacherName: balance.teacher_name,
-          allocatedPaisa: Number(balance.allocated_paisa),
-          adjustedPaisa: Number(balance.adjusted_paisa),
-          carryForwardPaisa: Number(balance.carry_forward_paisa),
-          spentPaisa: Number(balance.spent_paisa),
-          refundedPaisa: Number(balance.refunded_paisa),
-          remainingPaisa: Number(balance.available_paisa),
-          totalOrders: stat?.total_orders ?? 0,
-          pendingOrders: stat?.pending_orders ?? 0,
-          processingOrders: stat?.processing_orders ?? 0,
-          deliveredOrders: stat?.delivered_orders ?? 0,
-          cancelledOrders: stat?.cancelled_orders ?? 0,
-          deliveredSpendingPaisa: Number(stat?.delivered_spent_paisa ?? 0),
+          balance,
+          orders: {
+            total: stat?.total_orders ?? 0,
+            pending: stat?.pending_orders ?? 0,
+            processing: stat?.processing_orders ?? 0,
+            delivered: stat?.delivered_orders ?? 0,
+            cancelled: stat?.cancelled_orders ?? 0,
+          },
+          deliveredSpendingMinor: stat?.delivered_spent_minor ?? 0,
         };
       }),
-    });
-  }
-  return result;
+    };
+  });
 }

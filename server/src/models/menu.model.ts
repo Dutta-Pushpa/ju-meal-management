@@ -7,7 +7,7 @@ export interface MenuItemRow {
   name: string;
   description: string | null;
   category: string | null;
-  price_paisa: number;
+  price_minor: number;
   is_available: boolean;
   is_active: boolean;
 }
@@ -17,7 +17,7 @@ export interface CreateMenuItemInput {
   name: string;
   description: string | null;
   category: string | null;
-  pricePaisa: number;
+  priceMinor: number;
   isAvailable: boolean;
 }
 
@@ -26,13 +26,13 @@ export interface UpdateMenuItemInput {
   name?: string;
   description?: string | null;
   category?: string | null;
-  pricePaisa?: number;
+  priceMinor?: number;
   isAvailable?: boolean;
   isActive?: boolean;
 }
 
 const MENU_ITEM_COLUMNS = `
-  id, food_location_id, name, description, category, price_paisa,
+  id, food_location_id, name, description, category, price_minor,
   is_available, is_active
 `;
 
@@ -81,7 +81,7 @@ export async function insertMenuItem(
 ): Promise<MenuItemRow> {
   const { rows } = await db.query<MenuItemRow>(
     `INSERT INTO menu_items
-       (food_location_id, name, description, category, price_paisa, is_available)
+       (food_location_id, name, description, category, price_minor, is_available)
      VALUES ($1, $2, $3, $4, $5, $6)
      RETURNING ${MENU_ITEM_COLUMNS}`,
     [
@@ -89,7 +89,7 @@ export async function insertMenuItem(
       input.name,
       input.description,
       input.category,
-      input.pricePaisa,
+      input.priceMinor,
       input.isAvailable,
     ],
   );
@@ -112,7 +112,7 @@ export async function updateMenuItem(
   if (input.name !== undefined) assign('name', input.name);
   if (input.description !== undefined) assign('description', input.description);
   if (input.category !== undefined) assign('category', input.category);
-  if (input.pricePaisa !== undefined) assign('price_paisa', input.pricePaisa);
+  if (input.priceMinor !== undefined) assign('price_minor', input.priceMinor);
   if (input.isAvailable !== undefined) assign('is_available', input.isAvailable);
   if (input.isActive !== undefined) assign('is_active', input.isActive);
 
@@ -146,7 +146,7 @@ export interface ManagedMenuItemRow extends MenuItemRow {
 export async function listManagedMenuItems(db: Queryable): Promise<ManagedMenuItemRow[]> {
   const { rows } = await db.query<ManagedMenuItemRow>(
     `SELECT m.id, m.food_location_id, l.name AS location_name, m.name, m.description,
-            m.category, m.price_paisa, m.is_available, m.is_active
+            m.category, m.price_minor, m.is_available, m.is_active
        FROM menu_items m
        JOIN food_locations l ON l.id = m.food_location_id
       ORDER BY l.name, m.category NULLS LAST, m.name, m.id`,

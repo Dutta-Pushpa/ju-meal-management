@@ -15,27 +15,20 @@ import { getMenu } from '../controllers/menu.controller.js';
 /**
  * Food-location routes.
  *
- * Reading is open to any signed-in user. Creating, updating, and deactivating
- * are operational: ADMIN, or STAFF (role-only access control).
+ * Reading is open to any signed-in user, and staff also see the inactive ones.
+ * Only an administrator creates, changes or deactivates a location.
  */
-export const TIMEZONE = 'Asia/Dhaka';
-
-export function createLocationRouter(deps: {
-  db: Database;
-  jwtSecret: string;
-}): Router {
+export function createLocationRouter(deps: { db: Database; jwtSecret: string }): Router {
   const router = Router();
 
   const auth = { db: deps.db, jwtSecret: deps.jwtSecret };
-  const controllerDeps: LocationControllerDeps = {
-    db: deps.db,
-    timezone: TIMEZONE,
-  };
+  const controllerDeps: LocationControllerDeps = { db: deps.db };
 
-  const canManage = requireRole('STAFF', 'ADMIN');
+  const canViewAll = requireRole('STAFF', 'ADMIN');
+  const canManage = requireRole('ADMIN');
 
   router.get('/', requireAuth(auth), listLocations(controllerDeps));
-  router.get('/manage/all', requireAuth(auth), canManage, listAllManagedLocations(controllerDeps));
+  router.get('/manage/all', requireAuth(auth), canViewAll, listAllManagedLocations(controllerDeps));
   router.get('/:id', requireAuth(auth), getLocation(controllerDeps));
   router.get('/:id/menu', requireAuth(auth), getMenu(deps.db));
   router.post('/', requireAuth(auth), canManage, createLocation(controllerDeps));

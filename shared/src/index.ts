@@ -22,7 +22,7 @@ export type OrderStatus = (typeof ORDER_STATUSES)[number];
 export const ORDER_ITEM_STATUSES = ['PENDING', 'COLLECTED', 'DELIVERED'] as const;
 export type OrderItemStatus = (typeof ORDER_ITEM_STATUSES)[number];
 
-export const LEDGER_ENTRY_TYPES = ['allocation', 'debit', 'refund', 'adjustment'] as const;
+export const LEDGER_ENTRY_TYPES = ['allocation', 'topup', 'debit', 'refund', 'adjustment'] as const;
 export type LedgerEntryType = (typeof LEDGER_ENTRY_TYPES)[number];
 
 /**
@@ -53,6 +53,7 @@ export const ERROR_CODES = [
   'VALIDATION_ERROR',
   'UNAUTHORIZED',
   'FORBIDDEN',
+  'PASSWORD_CHANGE_REQUIRED',
   'NOT_FOUND',
   'EMAIL_ALREADY_EXISTS',
   'LOCATION_ALREADY_EXISTS',
@@ -63,6 +64,8 @@ export const ERROR_CODES = [
   'ITEM_UNAVAILABLE',
   'MIXED_LOCATIONS',
   'BUDGET_INSUFFICIENT',
+  'BALANCE_WOULD_BE_NEGATIVE',
+  'REQUEST_ALREADY_PENDING',
   'INVALID_STATUS_TRANSITION',
   'CUTOFF_PASSED',
   'RATE_LIMITED',
@@ -101,10 +104,10 @@ export interface PaginatedResponse<T> {
   meta: PaginatedMeta;
 }
 
-/** Money is always integer paisa. One taka is 100 paisa. */
+/** Money is always whole minor units. One taka is 100 minor units. */
 export interface Money {
   /** Authoritative value. Use this for arithmetic. */
-  amountPaisa: number;
+  amountMinor: number;
   /** Display only, for example `৳150.00`. Never compute from this. */
   amountFormatted: string;
 }

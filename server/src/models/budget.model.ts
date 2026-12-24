@@ -1,3 +1,4 @@
+import type { LedgerEntryType } from '@ju/shared';
 import type { Queryable } from '../db/pool.js';
 
 export interface BudgetPeriodRow {
@@ -15,102 +16,77 @@ export interface BudgetEntryRow {
   budget_period_id?: number | null;
   year?: number | null;
   month?: number | null;
-  entry_type: 'allocation' | 'debit' | 'refund' | 'adjustment';
-  amount_paisa: number;
+  entry_type: LedgerEntryType;
+  amount_minor: number;
   order_id?: number | null;
   reason: string | null;
   created_by: number;
   created_at: Date;
 }
 
-export interface MonthlyAllocationRow {
-  id: number;
-  teacher_id: number;
-  year: number;
-  month: number;
-  allocated_paisa: number;
-  carried_forward_paisa: number;
-  created_by: number;
-  created_at: Date;
-  updated_at: Date;
-}
-
-export interface BudgetRequestRow {
-  id: number;
-  teacher_id: number;
-  request_type: 'budget_increase' | 'debt_allowance';
-  amount_paisa: number;
-  reason: string;
-  status: 'pending' | 'approved' | 'rejected';
-  decided_by: number | null;
-  decided_at: Date | null;
-  created_at: Date;
-}
-
-export interface BudgetSummaryRow {
-  period_id: number;
-  period_name: string;
-  starts_on: string;
-  ends_on: string;
-  allocated_paisa: number;
-  spent_paisa: number;
-  refunded_paisa: number;
-  adjusted_paisa: number;
-  available_paisa: number;
-}
-
 export interface TeacherMonthlyBalanceRow {
   teacher_id: number;
   teacher_name: string;
   email: string;
+  is_active: boolean;
+  /** Extra debt an administrator permits this teacher. */
+  debt_allowance_minor: number;
+  /** Orders dated in this month that were not cancelled. */
+  order_count: number;
   has_allocation: boolean;
   /** Base allocation stored in budget_monthly_allocations for the month. */
-  allocated_paisa: number;
+  allocated_minor: number;
+  /** Cash the teacher paid in during the month. */
+  topup_minor: number;
   /** Net admin adjustments recorded on the ledger for the month (may be ±). */
-  adjusted_paisa: number;
+  adjusted_minor: number;
   /**
    * Budget carried into this month from all previous months: base allocations
    * of prior months plus non-allocation ledger activity (debits, refunds,
    * adjustments). Unused budget rolls forward and overdrafts roll forward too.
    */
-  carry_forward_paisa: number;
+  carry_forward_minor: number;
   /** Confirmed order debits in this month (positive). */
-  spent_paisa: number;
+  spent_minor: number;
   /** Cancellation refunds in this month (positive). */
-  refunded_paisa: number;
-  /** allocated + adjusted + carry_forward - spent + refunded. May be negative. */
-  available_paisa: number;
+  refunded_minor: number;
+  /** allocated + topup + adjusted + carry_forward - spent + refunded. May be negative. */
+  available_minor: number;
 }
 
-export interface MonthlyBudgetSummaryRow extends TeacherMonthlyBalanceRow {
-  period_id: number;
-  period_name: string;
-  starts_on: string;
-  ends_on: string;
-  allocated_paisa_raw: number;
-  carried_forward_paisa: number;
-}
-
-export async function findTeacher(db: Queryable, teacherId: number): Promise<boolean> {
-  const { rows } = await db.query<{ id: number }>(
-    `SELECT id FROM users WHERE id = $1 AND role = 'TEACHER' AND is_active FOR UPDATE`,
+/** Lock an account before its balance is changed. */
+export async function lockTeacher(
+  db: Queryable,
+  teacherId: number,
+): Promise<{ full_name: string; is_active: boolean } | undefined> {
+  const { rows } = await db.query<{ full_name: string; is_active: boolean }>(
+    `SELECT full_name, is_active FROM users WHERE id = $1 AND role = 'TEACHER' FOR UPDATE`,
     [teacherId],
   );
-  return rows.length > 0;
+  return rows[0];
+}
+
+/** Active teachers who have no allocation for the month yet, locked in id order. */
+export async function lockTeachersWithoutAllocation(
+  db: Queryable,
+  year: number,
+  month: number,
+): Promise<number[]> {
+  const { rows } = await db.query<{ id: number }>(
+    `SELECT u.id FROM users u
+      WHERE u.role = 'TEACHER' AND u.is_active
+        AND NOT EXISTS (SELECT 1 FROM budget_monthly_allocations a
+                         WHERE a.teacher_id = u.id AND a.year = $1 AND a.month = $2)
+      ORDER BY u.id FOR UPDATE OF u`,
+    [year, month],
+  );
+  return rows.map((row) => row.id);
 }
 
 export async function teacherExists(db: Queryable, teacherId: number): Promise<boolean> {
   const { rows } = await db.query<{ id: number }>(
     `SELECT id FROM users WHERE id = $1 AND role = 'TEACHER'`,
     [teacherId],
-  );
-  return rows.length > 0;
-}
-
-export async function findActivePeriod(db: Queryable, periodId: number): Promise<boolean> {
-  const { rows } = await db.query<{ id: number }>(
-    `SELECT id FROM budget_periods WHERE id = $1 AND is_active FOR SHARE`,
-    [periodId],
   );
   return rows.length > 0;
 }
@@ -135,11 +111,10 @@ export async function insertPeriod(
   return rows[0]!;
 }
 
-
 export interface RolloverBalance {
   teacher_id: number;
   source_period_name: string;
-  amount_paisa: number;
+  amount_minor: number;
 }
 
 export async function listRolloverBalances(
@@ -147,7 +122,7 @@ export async function listRolloverBalances(
   startsOn: string,
 ): Promise<RolloverBalance[]> {
   const { rows } = await db.query<RolloverBalance>(
-    `SELECT l.teacher_id, source.name AS source_period_name, SUM(l.amount_paisa)::bigint AS amount_paisa
+    `SELECT l.teacher_id, source.name AS source_period_name, SUM(l.amount_minor)::bigint AS amount_minor
        FROM budget_periods source
        JOIN budget_ledger l ON l.budget_period_id = source.id
        JOIN users u ON u.id = l.teacher_id AND u.role = 'TEACHER' AND u.is_active
@@ -155,67 +130,26 @@ export async function listRolloverBalances(
         SELECT id FROM budget_periods WHERE ends_on < $1 ORDER BY ends_on DESC, id DESC LIMIT 1
       )
       GROUP BY l.teacher_id, source.name
-     HAVING SUM(l.amount_paisa) > 0
+     HAVING SUM(l.amount_minor) > 0
       ORDER BY l.teacher_id`,
     [startsOn],
   );
   return rows;
 }
 
-export async function findBudgetSummary(
-  db: Queryable,
-  teacherId: number,
-  periodId: number,
-): Promise<BudgetSummaryRow | undefined> {
-  const { rows } = await db.query<BudgetSummaryRow>(
-    `SELECT p.id AS period_id, p.name AS period_name, p.starts_on, p.ends_on,
-            COALESCE(SUM(l.amount_paisa) FILTER (WHERE l.entry_type = 'allocation'), 0)::bigint AS allocated_paisa,
-            -COALESCE(SUM(l.amount_paisa) FILTER (WHERE l.entry_type = 'debit'), 0)::bigint AS spent_paisa,
-            COALESCE(SUM(l.amount_paisa) FILTER (WHERE l.entry_type = 'refund'), 0)::bigint AS refunded_paisa,
-            COALESCE(SUM(l.amount_paisa) FILTER (WHERE l.entry_type = 'adjustment'), 0)::bigint AS adjusted_paisa,
-            COALESCE(SUM(l.amount_paisa), 0)::bigint AS available_paisa
-       FROM budget_periods p
-       LEFT JOIN budget_ledger l
-         ON l.budget_period_id = p.id AND l.teacher_id = $1
-       WHERE p.id = $2
-       GROUP BY p.id`,
-    [teacherId, periodId],
-  );
-  return rows[0];
-}
-
-export async function findMonthlyAllocationSummary(
-  db: Queryable,
-  teacherId: number,
-  year: number,
-  month: number,
-): Promise<MonthlyBudgetSummaryRow | undefined> {
-  const balance = await findTeacherMonthlyBalance(db, teacherId, year, month);
-  if (!balance) return undefined;
-  return {
-    ...balance,
-    // Legacy/compatibility fields retained while callers migrate off periods.
-    period_id: year * 100 + month,
-    period_name: `${year}-${String(month).padStart(2, '0')}`,
-    starts_on: `${year}-${String(month).padStart(2, '0')}-01`,
-    ends_on: `${year}-${String(month).padStart(2, '0')}-31`,
-    allocated_paisa_raw: balance.allocated_paisa,
-    carried_forward_paisa: balance.carry_forward_paisa,
-  };
-}
-
 const MONTHLY_BALANCE_SELECT = `
   WITH cur AS (
     SELECT l.teacher_id,
-           SUM(l.amount_paisa) FILTER (WHERE l.entry_type = 'debit') AS debit_paisa,
-           SUM(l.amount_paisa) FILTER (WHERE l.entry_type = 'refund') AS refund_paisa,
-           SUM(l.amount_paisa) FILTER (WHERE l.entry_type = 'adjustment') AS adjustment_paisa
+           SUM(l.amount_minor) FILTER (WHERE l.entry_type = 'debit') AS debit_minor,
+           SUM(l.amount_minor) FILTER (WHERE l.entry_type = 'refund') AS refund_minor,
+           SUM(l.amount_minor) FILTER (WHERE l.entry_type = 'topup') AS topup_minor,
+           SUM(l.amount_minor) FILTER (WHERE l.entry_type = 'adjustment') AS adjustment_minor
       FROM budget_ledger l
      WHERE l.year = $1 AND l.month = $2 AND l.entry_type <> 'allocation'
      GROUP BY l.teacher_id
   ),
   prior_ledger AS (
-    SELECT l.teacher_id, SUM(l.amount_paisa) AS carry_paisa
+    SELECT l.teacher_id, SUM(l.amount_minor) AS carry_minor
       FROM budget_ledger l
      WHERE l.year IS NOT NULL AND l.month IS NOT NULL
        AND (l.year < $1 OR (l.year = $1 AND l.month < $2))
@@ -223,43 +157,63 @@ const MONTHLY_BALANCE_SELECT = `
      GROUP BY l.teacher_id
   ),
   prior_alloc AS (
-    SELECT a.teacher_id, SUM(a.allocated_paisa) AS carry_paisa
+    SELECT a.teacher_id, SUM(a.allocated_minor) AS carry_minor
       FROM budget_monthly_allocations a
      WHERE a.year < $1 OR (a.year = $1 AND a.month < $2)
      GROUP BY a.teacher_id
+  ),
+  month_orders AS (
+    SELECT o.teacher_id, count(*)::int AS order_count
+      FROM orders o
+     WHERE o.status <> 'CANCELLED'
+       AND o.order_date >= make_date($1, $2, 1)
+       AND o.order_date < make_date($1, $2, 1) + INTERVAL '1 month'
+     GROUP BY o.teacher_id
   )
   SELECT u.id AS teacher_id,
          u.full_name AS teacher_name,
          u.email,
+         u.is_active,
+         u.debt_allowance_minor,
+         COALESCE(mo.order_count, 0) AS order_count,
          (ma.id IS NOT NULL) AS has_allocation,
-         COALESCE(ma.allocated_paisa, 0)::bigint AS allocated_paisa,
-         COALESCE(c.adjustment_paisa, 0)::bigint AS adjusted_paisa,
-         (COALESCE(pl.carry_paisa, 0) + COALESCE(pa.carry_paisa, 0))::bigint AS carry_forward_paisa,
-         -COALESCE(c.debit_paisa, 0)::bigint AS spent_paisa,
-         COALESCE(c.refund_paisa, 0)::bigint AS refunded_paisa,
-         (COALESCE(ma.allocated_paisa, 0)
-          + COALESCE(c.adjustment_paisa, 0)
-          + COALESCE(c.debit_paisa, 0)
-          + COALESCE(c.refund_paisa, 0)
-          + COALESCE(pl.carry_paisa, 0)
-          + COALESCE(pa.carry_paisa, 0))::bigint AS available_paisa
+         COALESCE(ma.allocated_minor, 0)::bigint AS allocated_minor,
+         COALESCE(c.topup_minor, 0)::bigint AS topup_minor,
+         COALESCE(c.adjustment_minor, 0)::bigint AS adjusted_minor,
+         (COALESCE(pl.carry_minor, 0) + COALESCE(pa.carry_minor, 0))::bigint AS carry_forward_minor,
+         -COALESCE(c.debit_minor, 0)::bigint AS spent_minor,
+         COALESCE(c.refund_minor, 0)::bigint AS refunded_minor,
+         (COALESCE(ma.allocated_minor, 0)
+          + COALESCE(c.topup_minor, 0)
+          + COALESCE(c.adjustment_minor, 0)
+          + COALESCE(c.debit_minor, 0)
+          + COALESCE(c.refund_minor, 0)
+          + COALESCE(pl.carry_minor, 0)
+          + COALESCE(pa.carry_minor, 0))::bigint AS available_minor
     FROM users u
     LEFT JOIN budget_monthly_allocations ma
            ON ma.teacher_id = u.id AND ma.year = $1 AND ma.month = $2
     LEFT JOIN cur c ON c.teacher_id = u.id
     LEFT JOIN prior_ledger pl ON pl.teacher_id = u.id
     LEFT JOIN prior_alloc pa ON pa.teacher_id = u.id
+    LEFT JOIN month_orders mo ON mo.teacher_id = u.id
 `;
 
+/**
+ * One row per teacher for a month: every active teacher, and an inactive one for
+ * as long as money is left over or something happened in that month. Leaving
+ * those out would make the totals disagree with the ledger.
+ */
 export async function findMonthlyTeacherBalances(
   db: Queryable,
   year: number,
   month: number,
 ): Promise<TeacherMonthlyBalanceRow[]> {
   const { rows } = await db.query<TeacherMonthlyBalanceRow>(
-    `${MONTHLY_BALANCE_SELECT}
-      WHERE u.role = 'TEACHER' AND u.is_active
-      ORDER BY u.full_name, u.id`,
+    `SELECT * FROM (${MONTHLY_BALANCE_SELECT} WHERE u.role = 'TEACHER') balances
+      WHERE is_active OR has_allocation OR order_count > 0 OR available_minor <> 0
+         OR spent_minor <> 0 OR refunded_minor <> 0 OR topup_minor <> 0 OR adjusted_minor <> 0
+      ORDER BY teacher_name, teacher_id`,
     [year, month],
   );
   return rows;
@@ -279,36 +233,33 @@ export async function findTeacherMonthlyBalance(
   return rows[0];
 }
 
-export interface SixMonthAllocationRow {
+export interface MonthlyFundingRow {
   teacher_id: number;
   teacher_name: string;
   year: number;
   month: number;
-  allocated_paisa: number;
+  funded_minor: number;
 }
 
-/** Effective allocation per teacher per month (base allocation plus any
- * adjustments recorded for that month) inside a year/month window. */
-export async function listMonthlyAllocationsWindow(
+/**
+ * Money put into each teacher's budget per month: allocations, cash and
+ * corrections. A month that has only cash or corrections is included.
+ */
+export async function listMonthlyFunding(
   db: Queryable,
-  startYearMonth: number,
-  endYearMonth: number,
-): Promise<SixMonthAllocationRow[]> {
-  const { rows } = await db.query<SixMonthAllocationRow>(
-    `SELECT ma.teacher_id, u.full_name AS teacher_name, ma.year, ma.month,
-            (ma.allocated_paisa + COALESCE(adj.total_paisa, 0))::bigint AS allocated_paisa
-       FROM budget_monthly_allocations ma
-       JOIN users u ON u.id = ma.teacher_id AND u.is_active
-       LEFT JOIN (
-         SELECT l.teacher_id, l.year, l.month, SUM(l.amount_paisa) AS total_paisa
-           FROM budget_ledger l
-          WHERE l.entry_type = 'adjustment'
-          GROUP BY l.teacher_id, l.year, l.month
-       ) adj ON adj.teacher_id = ma.teacher_id AND adj.year = ma.year AND adj.month = ma.month
-      WHERE (ma.year * 100 + ma.month) BETWEEN $1 AND $2
-        AND u.role = 'TEACHER'
-      ORDER BY (ma.year * 100 + ma.month), u.full_name, u.id`,
-    [startYearMonth, endYearMonth],
+  from: { year: number; month: number },
+  to: { year: number; month: number },
+): Promise<MonthlyFundingRow[]> {
+  const { rows } = await db.query<MonthlyFundingRow>(
+    `SELECT l.teacher_id, u.full_name AS teacher_name, l.year, l.month,
+            SUM(l.amount_minor)::bigint AS funded_minor
+       FROM budget_ledger l
+       JOIN users u ON u.id = l.teacher_id
+      WHERE l.entry_type IN ('allocation', 'topup', 'adjustment')
+        AND l.year * 12 + l.month BETWEEN $1::int * 12 + $2::int AND $3::int * 12 + $4::int
+      GROUP BY l.teacher_id, u.full_name, l.year, l.month
+      ORDER BY l.year, l.month, u.full_name, l.teacher_id`,
+    [from.year, from.month, to.year, to.month],
   );
   return rows;
 }
@@ -318,7 +269,7 @@ export interface MonthTransactionRow {
   teacher_id: number;
   teacher_name: string;
   order_date: string;
-  total_paisa: number;
+  total_minor: number;
   status: string;
 }
 
@@ -352,7 +303,7 @@ export async function listMonthTransactions(
   const { rows } = await db.query<MonthTransactionRow>(
     `SELECT o.id, o.teacher_id, u.full_name AS teacher_name,
             to_char(o.order_date, 'YYYY-MM-DD') AS order_date,
-            o.total_paisa, o.status
+            o.total_minor, o.status
        FROM orders o
        JOIN users u ON u.id = o.teacher_id
       WHERE o.status <> 'CANCELLED'
@@ -372,22 +323,22 @@ export async function insertMonthlyAllocation(
     teacherId: number;
     year: number;
     month: number;
-    amountPaisa: number;
+    amountMinor: number;
     actorUserId: number;
     reason: string;
   },
 ): Promise<{ allocationId: number; entry: BudgetEntryRow }> {
   const allocation = await db.query<{ id: number }>(
-    `INSERT INTO budget_monthly_allocations (teacher_id, year, month, allocated_paisa, created_by)
+    `INSERT INTO budget_monthly_allocations (teacher_id, year, month, allocated_minor, created_by)
       VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-    [input.teacherId, input.year, input.month, input.amountPaisa, input.actorUserId],
+    [input.teacherId, input.year, input.month, input.amountMinor, input.actorUserId],
   );
   const { rows } = await db.query<BudgetEntryRow>(
     `INSERT INTO budget_ledger
-        (teacher_id, year, month, entry_type, amount_paisa, reason, created_by)
+        (teacher_id, year, month, entry_type, amount_minor, reason, created_by)
       VALUES ($1, $2, $3, 'allocation', $4, $5, $6)
-      RETURNING id, teacher_id, budget_period_id, year, month, entry_type, amount_paisa, order_id, reason, created_by, created_at`,
-    [input.teacherId, input.year, input.month, input.amountPaisa, input.reason, input.actorUserId],
+      RETURNING id, teacher_id, budget_period_id, year, month, entry_type, amount_minor, order_id, reason, created_by, created_at`,
+    [input.teacherId, input.year, input.month, input.amountMinor, input.reason, input.actorUserId],
   );
   return { allocationId: allocation.rows[0]!.id, entry: rows[0]! };
 }
@@ -400,7 +351,7 @@ export async function insertDebit(
     teacherId: number;
     periodId?: number | undefined;
     orderId: number;
-    amountPaisa: number;
+    amountMinor: number;
     year: number;
     month: number;
     reason: string;
@@ -409,15 +360,15 @@ export async function insertDebit(
 ): Promise<BudgetEntryRow> {
   const { rows } = await db.query<BudgetEntryRow>(
     `INSERT INTO budget_ledger
-       (teacher_id, budget_period_id, year, month, entry_type, amount_paisa, order_id, reason, created_by)
+       (teacher_id, budget_period_id, year, month, entry_type, amount_minor, order_id, reason, created_by)
      VALUES ($1, $2, $3, $4, 'debit', $5, $6, $7, $8)
-     RETURNING id, teacher_id, budget_period_id, year, month, entry_type, amount_paisa, order_id, reason, created_by, created_at`,
+     RETURNING id, teacher_id, budget_period_id, year, month, entry_type, amount_minor, order_id, reason, created_by, created_at`,
     [
       input.teacherId,
       input.periodId ?? null,
       input.year,
       input.month,
-      input.amountPaisa,
+      input.amountMinor,
       input.orderId,
       input.reason,
       input.actorUserId,
@@ -449,7 +400,7 @@ export async function listLedgerEntries(
   offset: number,
 ): Promise<BudgetEntryRow[]> {
   const { rows } = await db.query<BudgetEntryRow>(
-    `SELECT id, teacher_id, year, month, entry_type, amount_paisa, reason, created_by, created_at, order_id
+    `SELECT id, teacher_id, year, month, entry_type, amount_minor, reason, created_by, created_at, order_id
         FROM budget_ledger
        WHERE teacher_id = $1 AND year = $2 AND month = $3
        ORDER BY created_at DESC, id DESC
@@ -459,68 +410,51 @@ export async function listLedgerEntries(
   return rows;
 }
 
-export async function countLedgerEntriesByPeriod(
-  db: Queryable,
-  teacherId: number,
-  periodId: number,
-): Promise<number> {
-  // Get the period's start date to determine year/month
-  const { rows } = await db.query<{ starts_on: string }>(
-    `SELECT starts_on FROM budget_periods WHERE id = $1`,
-    [periodId],
-  );
-  if (!rows[0]) return 0;
-  const startsOn = rows[0].starts_on;
-  const year = parseInt(startsOn.slice(0, 4), 10);
-  const month = parseInt(startsOn.slice(5, 7), 10);
-  return await countLedgerEntries(db, teacherId, year, month);
-}
-
-export async function listLedgerEntriesByPeriod(
-  db: Queryable,
-  teacherId: number,
-  periodId: number,
-  limit: number,
-  offset: number,
-): Promise<BudgetEntryRow[]> {
-  // Get the period's start date to determine year/month
-  const { rows } = await db.query<{ starts_on: string }>(
-    `SELECT starts_on FROM budget_periods WHERE id = $1`,
-    [periodId],
-  );
-  if (!rows[0]) return [];
-  const startsOn = rows[0].starts_on;
-  const year = parseInt(startsOn.slice(0, 4), 10);
-  const month = parseInt(startsOn.slice(5, 7), 10);
-  return await listLedgerEntries(db, teacherId, year, month, limit, offset);
-}
-
-export async function insertAdjustment(
+/** Record cash paid in ('topup') or a correction ('adjustment') for a month. */
+export async function insertMoneyEntry(
   db: Queryable,
   input: {
+    entryType: 'topup' | 'adjustment';
     teacherId: number;
     year: number;
     month: number;
-    amountPaisa: number;
+    amountMinor: number;
     actorUserId: number;
     reason: string;
   },
 ): Promise<BudgetEntryRow> {
   const { rows } = await db.query<BudgetEntryRow>(
     `INSERT INTO budget_ledger
-       (teacher_id, year, month, entry_type, amount_paisa, reason, created_by)
-     VALUES ($1, $2, $3, 'adjustment', $4, $5, $6)
-     RETURNING id, teacher_id, budget_period_id, year, month, entry_type, amount_paisa, reason, created_by, created_at`,
+       (teacher_id, year, month, entry_type, amount_minor, reason, created_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)
+     RETURNING id, teacher_id, budget_period_id, year, month, entry_type, amount_minor, reason, created_by, created_at`,
     [
       input.teacherId,
       input.year,
       input.month,
-      input.amountPaisa,
+      input.entryType,
+      input.amountMinor,
       input.reason,
       input.actorUserId,
     ],
   );
   return rows[0]!;
+}
+
+/** Set how far below zero one teacher may go. Returns the previous amount. */
+export async function setDebtAllowance(
+  db: Queryable,
+  teacherId: number,
+  amountMinor: number,
+): Promise<number> {
+  const { rows } = await db.query<{ previous: number }>(
+    `UPDATE users u SET debt_allowance_minor = $2
+       FROM (SELECT id, debt_allowance_minor AS previous FROM users WHERE id = $1 FOR UPDATE) old
+      WHERE u.id = old.id
+      RETURNING old.previous`,
+    [teacherId, amountMinor],
+  );
+  return rows[0]!.previous;
 }
 
 /** Budget periods are safe to expose to authenticated users so they can select their own period. */

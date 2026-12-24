@@ -1,5 +1,6 @@
 import type { ApiSuccessResponse, Permission, Role } from '@ju/shared';
-import type { AuthUser } from '../services/auth.service.js';
+import type { ManagedUserRow } from '../models/user.model.js';
+import { toAuthUser, type AuthUser } from '../services/auth.service.js';
 
 /**
  * Response presenters.
@@ -17,6 +18,8 @@ export interface UserView {
   designation?: string | null;
   permissions: Permission[];
   isActive: boolean;
+  /** The user has to choose a password of their own before doing anything else. */
+  mustChangePassword: boolean;
   createdAt: string;
 }
 
@@ -26,13 +29,7 @@ export interface UserView {
  * `password_hash` is never part of this function's input, which is deliberate:
  * there is no code path that can add it by accident later.
  */
-export function presentUser(
-  user: Pick<AuthUser, 'id' | 'fullName' | 'email' | 'role' | 'permissions'> & {
-    designation?: string | null;
-    isActive?: boolean;
-    createdAt?: Date;
-  },
-): UserView {
+export function presentUser(user: AuthUser): UserView {
   return {
     id: user.id,
     fullName: user.fullName,
@@ -40,9 +37,15 @@ export function presentUser(
     role: user.role,
     designation: user.designation ?? null,
     permissions: user.permissions,
-    isActive: user.isActive ?? true,
-    createdAt: (user.createdAt ?? new Date()).toISOString(),
+    isActive: user.isActive,
+    mustChangePassword: user.mustChangePassword,
+    createdAt: user.createdAt.toISOString(),
   };
+}
+
+/** The same shape, straight from a database row. */
+export function presentUserRow(row: ManagedUserRow): UserView {
+  return presentUser(toAuthUser(row));
 }
 
 export interface SessionView {

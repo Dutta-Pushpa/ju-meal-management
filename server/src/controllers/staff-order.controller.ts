@@ -2,50 +2,129 @@ import type { Request, Response } from 'express';
 import type { Database } from '../db/pool.js';
 import type { AppConfig } from '../config/env.js';
 import { currentUser } from '../middleware/auth.js';
-import { badRequest, forbidden, unprocessable } from '../utils/errors.js';
+import { badRequest, unprocessable } from '../utils/errors.js';
 import {
   requireEnum,
   requireInt,
+  requireIsoDate,
   requireObject,
   requireString,
   ValidationError,
 } from '../utils/validation.js';
 import { cancelOrder as cancelOrderService } from '../services/order.service.js';
+import { MAX_ENTRY_MINOR } from '../services/budget-admin.service.js';
+import { presentMoney } from '../utils/money.js';
 import {
+  readEnumQuery,
+  readIntQuery,
+  readOptionalIntQuery,
+  readPathId,
+  requireDateQuery,
+} from '../utils/request.js';
+import {
+  adjustOrderCost,
   changeOrderItemStatus,
   changeOrderStatus,
+  collectAll,
   getGroupedStaffOrders,
   getStaffOrders,
 } from '../services/staff-order.service.js';
 import { presentGroupedOrders, presentStaffOrder } from '../views/staff-order.view.js';
-import type { StaffOrderFilters } from '../models/staff-order.model.js';
 import { presentOrder } from '../views/order.view.js';
 
 const ORDER_STATUSES = ['CONFIRMED', 'COLLECTED', 'DELIVERED', 'CANCELLED'] as const;
 
+/** The longest range of dates one request may ask for. */
+const MAX_RANGE_DAYS = 92;
+
+/**
+ * GET /staff/orders. Either `date` for one day, or `from` and `to` for a range.
+ */
 export function listStaffOrders(db: Database) {
   return async (req: Request, res: Response): Promise<void> => {
-    const filters: StaffOrderFilters = {
-      date: readBusinessDate(req.query['date'], 'date'),
-      locationId: readOptionalInt(req, 'locationId'),
-      status: readOptionalStatus(req),
-      teacherId: readOptionalInt(req, 'teacherId'),
-    };
-    const page = readIntQuery(req, 'page', 1, 1_000_000);
-    const pageSize = readIntQuery(req, 'pageSize', 50, 100);
-    const result = await getStaffOrders(db, filters, page, pageSize);
+    const page = readIntQuery(req, 'page', 1, 1, 1_000_000);
+    const pageSize = readIntQuery(req, 'pageSize', 50, 1, 100);
+    const result = await getStaffOrders(
+      db,
+      {
+        ...readDates(req),
+        search: readSearch(req),
+        locationId: readOptionalIntQuery(req, 'locationId', 1, Number.MAX_SAFE_INTEGER),
+        status: readEnumQuery(req, 'status', ORDER_STATUSES),
+        teacherId: readOptionalIntQuery(req, 'teacherId', 1, Number.MAX_SAFE_INTEGER),
+      },
+      page,
+      pageSize,
+    );
     res.status(200).json({
       data: result.orders.map(({ row, items }) => presentStaffOrder(row, items)),
-      meta: { total: result.total, page, pageSize },
+      meta: { total: result.total, page, pageSize, totalAmount: presentMoney(result.totalMinor) },
     });
   };
 }
 
+function readDates(req: Request): { from: string; to: string } {
+  if (req.query['from'] === undefined && req.query['to'] === undefined) {
+    const date = requireDateQuery(req, 'date');
+    return { from: date, to: date };
+  }
+  const from = requireDateQuery(req, 'from');
+  const to = requireDateQuery(req, 'to');
+  if (from > to) throw badRequest('from must be on or before to.');
+  if ((Date.parse(to) - Date.parse(from)) / 86_400_000 >= MAX_RANGE_DAYS) {
+    throw badRequest(`Ask for at most ${MAX_RANGE_DAYS} days at a time.`);
+  }
+  return { from, to };
+}
+
+function readSearch(req: Request): string | undefined {
+  const raw = req.query['search'];
+  return raw === undefined || raw === ''
+    ? undefined
+    : requireString(raw, 'search', { maxLength: 100 });
+}
+
 export function groupedStaffOrders(db: Database) {
   return async (req: Request, res: Response): Promise<void> => {
-    const date = readBusinessDate(req.query['date'], 'date');
-    const result = await getGroupedStaffOrders(db, date);
+    const result = await getGroupedStaffOrders(db, requireDateQuery(req, 'date'));
     res.status(200).json({ data: presentGroupedOrders(result) });
+  };
+}
+
+/** POST /staff/orders/collect: everything still waiting at one location. */
+export function collectLocation(db: Database) {
+  return async (req: Request, res: Response): Promise<void> => {
+    const body = requireObject(req.body ?? {}, 'body');
+    const result = await collectAll(db, {
+      date: requireIsoDate(body['date'], 'date'),
+      locationId: requireInt(body['locationId'], 'locationId', { min: 1 }),
+      actorId: currentUser(req).id,
+    });
+    res.status(200).json({ data: result });
+  };
+}
+
+/** PATCH /staff/orders/:id/cost: what a delivered order really cost. */
+export function patchStaffOrderCost(db: Database) {
+  return async (req: Request, res: Response): Promise<void> => {
+    const orderId = readPathId(req);
+    const body = requireObject(req.body ?? {}, 'body');
+    const result = await adjustOrderCost(db, {
+      orderId,
+      actualCostMinor: requireInt(body['actualCostMinor'], 'actualCostMinor', {
+        min: 0,
+        max: MAX_ENTRY_MINOR,
+      }),
+      reason: requireString(body['reason'], 'reason', { maxLength: 300 }),
+      actorId: currentUser(req).id,
+    });
+    res.status(200).json({
+      data: {
+        id: orderId,
+        previousTotal: presentMoney(result.previousMinor),
+        total: presentMoney(result.costMinor),
+      },
+    });
   };
 }
 
@@ -58,7 +137,6 @@ export function patchStaffOrderStatus(deps: { db: Database; config: AppConfig })
     const orderId = readPathId(req);
 
     if (status === 'CANCELLED') {
-      requirePermission(actor.role, actor.permissions, 'orders:cancel');
       if (!note) throw badRequest('note is required when cancelling an order.');
       const result = await cancelOrderService(deps.db, {
         orderId,
@@ -70,18 +148,20 @@ export function patchStaffOrderStatus(deps: { db: Database; config: AppConfig })
       return;
     }
 
-    requirePermission(actor.role, actor.permissions, 'orders:manage_status');
     if (status === 'CONFIRMED') {
       throw unprocessable('INVALID_STATUS_TRANSITION', 'Orders cannot be moved back to confirmed.');
     }
     // Delivery may reconcile the billed cost: the staff member can enter the
     // actual cost of what was really delivered and name the alternative item
     // that was supplied. Only relevant when delivering.
-    let actualCostPaisa: number | undefined;
+    let actualCostMinor: number | undefined;
     let alternativeItemName: string | undefined;
     if (status === 'DELIVERED') {
-      if (body['actualCostPaisa'] !== undefined) {
-        actualCostPaisa = requireInt(body['actualCostPaisa'], 'actualCostPaisa', { min: 0 });
+      if (body['actualCostMinor'] !== undefined) {
+        actualCostMinor = requireInt(body['actualCostMinor'], 'actualCostMinor', {
+          min: 0,
+          max: MAX_ENTRY_MINOR,
+        });
       }
       if (body['alternativeItemName'] !== undefined) {
         alternativeItemName = requireString(body['alternativeItemName'], 'alternativeItemName', {
@@ -94,7 +174,7 @@ export function patchStaffOrderStatus(deps: { db: Database; config: AppConfig })
       status,
       actorId: actor.id,
       note,
-      actualCostPaisa,
+      actualCostMinor,
       alternativeItemName,
     });
     res
@@ -106,7 +186,6 @@ export function patchStaffOrderStatus(deps: { db: Database; config: AppConfig })
 export function patchStaffOrderItemStatus(db: Database) {
   return async (req: Request, res: Response): Promise<void> => {
     const actor = currentUser(req);
-    requirePermission(actor.role, actor.permissions, 'orders:manage_status');
     const body = requireObject(req.body ?? {}, 'body');
     const status = requireEnum(body['status'], 'status', ['COLLECTED', 'DELIVERED'] as const);
     const itemId = readPathId(req);
@@ -120,50 +199,6 @@ export function patchStaffOrderItemStatus(db: Database) {
       data: { id: itemId, oldStatus: result.oldStatus, status: result.status },
     });
   };
-}
-
-function readBusinessDate(value: unknown, field: string): string {
-  const date = requireString(value, field);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-    throw badRequest(`${field} must be a valid date in YYYY-MM-DD format.`);
-  }
-  const parsed = new Date(`${date}T00:00:00.000Z`);
-  if (Number.isNaN(parsed.valueOf()) || parsed.toISOString().slice(0, 10) !== date) {
-    throw badRequest(`${field} must be a valid date in YYYY-MM-DD format.`);
-  }
-  return date;
-}
-
-function readOptionalInt(req: Request, key: string): number | undefined {
-  const raw = req.query[key];
-  if (raw === undefined) return undefined;
-  if (typeof raw !== 'string' || !/^\d+$/.test(raw)) {
-    throw badRequest(`${key} must be a positive integer.`);
-  }
-  return requireInt(Number(raw), key, { min: 1, max: Number.MAX_SAFE_INTEGER });
-}
-
-function readOptionalStatus(req: Request): StaffOrderFilters['status'] {
-  const raw = req.query['status'];
-  if (raw === undefined) return undefined;
-  return requireEnum(raw, 'status', ORDER_STATUSES);
-}
-
-function readIntQuery(req: Request, key: string, fallback: number, max: number): number {
-  const raw = req.query[key];
-  if (raw === undefined) return fallback;
-  if (typeof raw !== 'string' || !/^\d+$/.test(raw)) {
-    throw badRequest(`${key} must be a positive integer.`);
-  }
-  return requireInt(Number(raw), key, { min: 1, max });
-}
-
-function readPathId(req: Request): number {
-  const raw = req.params['id'];
-  if (typeof raw !== 'string' || !/^\d+$/.test(raw)) {
-    throw badRequest('id must be a positive integer.');
-  }
-  return requireInt(Number(raw), 'id', { min: 1 });
 }
 
 function optionalNote(value: unknown): string | null {
@@ -180,15 +215,4 @@ function optionalNote(value: unknown): string | null {
     ]);
   }
   return note || null;
-}
-
-function requirePermission(
-  role: 'TEACHER' | 'STAFF' | 'ADMIN',
-  _permissions: readonly string[],
-  _permission: 'orders:cancel' | 'orders:manage_status',
-): void {
-  // Role-only access control: order operations belong to STAFF and ADMIN.
-  if (role !== 'ADMIN' && role !== 'STAFF') {
-    throw forbidden('You do not have permission to perform this action.');
-  }
 }

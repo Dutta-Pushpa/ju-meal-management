@@ -5,7 +5,7 @@ export interface BudgetRequestRow {
   teacher_id: number;
   teacher_name: string;
   request_type: 'budget_increase' | 'debt_allowance';
-  amount_paisa: number;
+  amount_minor: number;
   reason: string;
   status: 'pending' | 'approved' | 'rejected';
   decided_by: number | null;
@@ -17,7 +17,7 @@ export interface BudgetRequestRow {
 export interface InsertBudgetRequestInput {
   teacherId: number;
   requestType: 'budget_increase' | 'debt_allowance';
-  amountPaisa: number;
+  amountMinor: number;
   reason: string;
 }
 
@@ -26,12 +26,25 @@ export async function insertBudgetRequest(
   input: InsertBudgetRequestInput,
 ): Promise<number> {
   const { rows } = await db.query<{ id: number }>(
-    `INSERT INTO budget_requests (teacher_id, request_type, amount_paisa, reason)
+    `INSERT INTO budget_requests (teacher_id, request_type, amount_minor, reason)
      VALUES ($1, $2, $3, $4)
      RETURNING id`,
-    [input.teacherId, input.requestType, input.amountPaisa, input.reason],
+    [input.teacherId, input.requestType, input.amountMinor, input.reason],
   );
   return rows[0]!.id;
+}
+
+export async function hasPendingRequest(
+  db: Queryable,
+  teacherId: number,
+  requestType: InsertBudgetRequestInput['requestType'],
+): Promise<boolean> {
+  const { rows } = await db.query(
+    `SELECT 1 FROM budget_requests
+      WHERE teacher_id = $1 AND request_type = $2 AND status = 'pending' LIMIT 1`,
+    [teacherId, requestType],
+  );
+  return rows.length > 0;
 }
 
 export async function findBudgetRequest(
@@ -40,7 +53,7 @@ export async function findBudgetRequest(
 ): Promise<BudgetRequestRow | undefined> {
   const { rows } = await db.query<BudgetRequestRow>(
     `SELECT r.id, r.teacher_id, teacher.full_name AS teacher_name,
-            r.request_type, r.amount_paisa, r.reason, r.status,
+            r.request_type, r.amount_minor, r.reason, r.status,
             r.decided_by, decider.full_name AS decided_by_name,
             r.decided_at, r.created_at
        FROM budget_requests r
@@ -72,7 +85,7 @@ export async function listBudgetRequests(
   params.push(limit, offset);
   const { rows } = await db.query<BudgetRequestRow>(
     `SELECT r.id, r.teacher_id, teacher.full_name AS teacher_name,
-            r.request_type, r.amount_paisa, r.reason, r.status,
+            r.request_type, r.amount_minor, r.reason, r.status,
             r.decided_by, decider.full_name AS decided_by_name,
             r.decided_at, r.created_at
        FROM budget_requests r
@@ -124,17 +137,17 @@ export async function decideBudgetRequest(
   return (rowCount ?? 0) > 0;
 }
 
-/** Adds extra debt headroom (paisa) to a teacher's allowance. */
+/** Adds extra debt headroom (minor units) to a teacher's allowance. */
 export async function addDebtAllowance(
   db: Queryable,
   teacherId: number,
-  amountPaisa: number,
+  amountMinor: number,
 ): Promise<number> {
-  const { rows } = await db.query<{ debt_allowance_paisa: number }>(
-    `UPDATE users SET debt_allowance_paisa = debt_allowance_paisa + $2
+  const { rows } = await db.query<{ debt_allowance_minor: number }>(
+    `UPDATE users SET debt_allowance_minor = debt_allowance_minor + $2
       WHERE id = $1
-      RETURNING debt_allowance_paisa`,
-    [teacherId, amountPaisa],
+      RETURNING debt_allowance_minor`,
+    [teacherId, amountMinor],
   );
-  return Number(rows[0]?.debt_allowance_paisa ?? 0);
+  return Number(rows[0]?.debt_allowance_minor ?? 0);
 }

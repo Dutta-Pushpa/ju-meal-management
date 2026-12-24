@@ -8,6 +8,7 @@ import {
   decideBudgetRequest,
   listBudgetRequests,
 } from '../services/budget-request.service.js';
+import { MAX_ENTRY_MINOR } from '../services/budget-admin.service.js';
 import { presentBudgetRequest } from '../views/budget-request.view.js';
 
 const REQUEST_TYPES = ['budget_increase', 'debt_allowance'] as const;
@@ -20,15 +21,15 @@ export function createRequest(db: Database) {
     const actor = currentUser(req);
     const body = requireObject(req.body ?? {}, 'body');
     const requestType = requireEnum(body['requestType'], 'requestType', REQUEST_TYPES);
-    const amountPaisa = requireInt(body['amountPaisa'], 'amountPaisa', {
+    const amountMinor = requireInt(body['amountMinor'], 'amountMinor', {
       min: 1,
-      max: Number.MAX_SAFE_INTEGER,
+      max: MAX_ENTRY_MINOR,
     });
     const reason = requireString(body['reason'], 'reason', { maxLength: 1000 });
     const row = await createBudgetRequest(db, {
       teacherId: actor.id,
       requestType,
-      amountPaisa,
+      amountMinor,
       reason,
     });
     res.status(201).json({ data: presentBudgetRequest(row) });
@@ -60,8 +61,7 @@ export function staffListRequests(db: Database) {
     const page = readQueryInt(req, 'page', 1);
     const perPage = readQueryInt(req, 'perPage', 50, MAX_PAGE_SIZE);
     const teacherIdRaw = req.query['teacherId'];
-    const teacherId =
-      teacherIdRaw === undefined ? undefined : readQueryInt(req, 'teacherId', 1);
+    const teacherId = teacherIdRaw === undefined ? undefined : readQueryInt(req, 'teacherId', 1);
     const result = await listBudgetRequests(
       db,
       { status: readStatus(req), teacherId },
@@ -82,14 +82,17 @@ export function decideRequest(db: Database) {
     const id = requireInt(Number(req.params['id']), 'id', { min: 1 });
     const body = requireObject(req.body ?? {}, 'body');
     const decision = requireEnum(body['decision'], 'decision', ['approved', 'rejected'] as const);
-    const note = typeof body['note'] === 'string' && body['note'].trim() ? body['note'].trim() : undefined;
-    const result = await decideBudgetRequest(db, {
+    const note =
+      body['note'] === undefined || body['note'] === ''
+        ? undefined
+        : requireString(body['note'], 'note', { maxLength: 500 });
+    const request = await decideBudgetRequest(db, {
       requestId: id,
       decision,
       note,
       actorUserId: actor.id,
     });
-    res.status(200).json({ data: presentBudgetRequest(result.request) });
+    res.status(200).json({ data: presentBudgetRequest(request) });
   };
 }
 
@@ -102,7 +105,12 @@ function readStatus(req: Request): string | undefined {
   return raw;
 }
 
-function readQueryInt(req: Request, key: string, fallback: number, max = Number.MAX_SAFE_INTEGER): number {
+function readQueryInt(
+  req: Request,
+  key: string,
+  fallback: number,
+  max = Number.MAX_SAFE_INTEGER,
+): number {
   const raw = req.query[key];
   if (raw === undefined) return fallback;
   if (typeof raw !== 'string' || !/^\d+$/.test(raw)) {

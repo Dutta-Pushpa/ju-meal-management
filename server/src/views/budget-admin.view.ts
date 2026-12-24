@@ -4,14 +4,8 @@ import type {
   TeacherMonthlyBalanceRow,
 } from '../models/budget.model.js';
 import type { BudgetHistory } from '../services/budget-admin.service.js';
-
-function presentMoney(amountPaisa: number) {
-  const sign = amountPaisa < 0 ? '-' : '';
-  return {
-    amountPaisa,
-    amountFormatted: `${sign}৳${(Math.abs(amountPaisa) / 100).toFixed(2)}`,
-  };
-}
+import { currentDhakaMonth, monthLabel } from '../utils/dhaka-month.js';
+import { presentMoney } from '../utils/money.js';
 
 export function presentBudgetEntry(entry: BudgetEntryRow) {
   return {
@@ -21,7 +15,7 @@ export function presentBudgetEntry(entry: BudgetEntryRow) {
     year: entry.year ?? null,
     month: entry.month ?? null,
     entryType: entry.entry_type,
-    amount: presentMoney(entry.amount_paisa),
+    amount: presentMoney(entry.amount_minor),
     orderId: entry.order_id ?? null,
     reason: entry.reason,
     createdBy: entry.created_by,
@@ -30,7 +24,7 @@ export function presentBudgetEntry(entry: BudgetEntryRow) {
 }
 
 export function presentAllocation(result: {
-  allocation: { id: number; teacherId: number; amountPaisa: number; year: number; month: number };
+  allocation: { id: number; teacherId: number; amountMinor: number; year: number; month: number };
   ledgerEntry: BudgetEntryRow;
 }) {
   return {
@@ -39,7 +33,7 @@ export function presentAllocation(result: {
       teacherId: result.allocation.teacherId,
       year: result.allocation.year,
       month: result.allocation.month,
-      amount: presentMoney(result.allocation.amountPaisa),
+      amount: presentMoney(result.allocation.amountMinor),
     },
     ledgerEntry: presentBudgetEntry(result.ledgerEntry),
   };
@@ -47,21 +41,61 @@ export function presentAllocation(result: {
 
 export function presentMonthlyBudgetRow(row: TeacherMonthlyBalanceRow) {
   return {
-    teacher: { id: row.teacher_id, fullName: row.teacher_name, email: row.email },
+    teacher: {
+      id: row.teacher_id,
+      fullName: row.teacher_name,
+      email: row.email,
+      isActive: row.is_active,
+    },
     hasAllocation: row.has_allocation,
-    allocated: presentMoney(row.allocated_paisa),
-    adjusted: presentMoney(row.adjusted_paisa),
-    carryForward: presentMoney(row.carry_forward_paisa),
-    spent: presentMoney(row.spent_paisa),
-    refunded: presentMoney(row.refunded_paisa),
-    remaining: presentMoney(row.available_paisa),
+    ...presentBalance(row),
+    /** Orders less refunds: what the teacher's meals really cost. */
+    netSpent: presentMoney(row.spent_minor - row.refunded_minor),
+    remaining: presentMoney(row.available_minor),
+    orderCount: row.order_count,
+    debtAllowance: presentMoney(row.debt_allowance_minor),
   };
 }
 
-export function presentMonthlyBudgetRows(rows: TeacherMonthlyBalanceRow[]) {
+/** The parts that make up a month's balance, the same wherever it is shown. */
+export function presentBalance(row: TeacherMonthlyBalanceRow) {
+  return {
+    allocated: presentMoney(row.allocated_minor),
+    cashAdded: presentMoney(row.topup_minor),
+    adjusted: presentMoney(row.adjusted_minor),
+    carryForward: presentMoney(row.carry_forward_minor),
+    spent: presentMoney(row.spent_minor),
+    refunded: presentMoney(row.refunded_minor),
+  };
+}
+
+export function presentMonthlyBudget(
+  rows: TeacherMonthlyBalanceRow[],
+  at: { year: number; month: number },
+) {
+  const now = currentDhakaMonth();
+  const sum = (pick: (row: TeacherMonthlyBalanceRow) => number) =>
+    presentMoney(rows.reduce((total, row) => total + pick(row), 0));
   return {
     data: rows.map(presentMonthlyBudgetRow),
-    meta: { total: rows.length },
+    meta: {
+      total: rows.length,
+      month: {
+        ...at,
+        label: monthLabel(at.year, at.month),
+        isCurrent: at.year === now.year && at.month === now.month,
+      },
+      totals: {
+        carryForward: sum((row) => row.carry_forward_minor),
+        allocated: sum((row) => row.allocated_minor),
+        cashAdded: sum((row) => row.topup_minor),
+        adjusted: sum((row) => row.adjusted_minor),
+        netSpent: sum((row) => row.spent_minor - row.refunded_minor),
+        remaining: sum((row) => row.available_minor),
+      },
+      withoutAllocation: rows.filter((row) => row.is_active && !row.has_allocation).length,
+      inDebt: rows.filter((row) => row.available_minor < 0).length,
+    },
   };
 }
 
@@ -76,7 +110,7 @@ export function presentMonthTransaction(row: MonthTransactionRow) {
     transactionId: formatTransactionId(row.id),
     teacher: { id: row.teacher_id, fullName: row.teacher_name },
     orderDate: row.order_date,
-    amount: presentMoney(row.total_paisa),
+    amount: presentMoney(row.total_minor),
     status: row.status,
   };
 }
@@ -92,13 +126,13 @@ export function presentBudgetHistory(history: BudgetHistory) {
       year: month.year,
       month: month.month,
       label: month.label,
-      totalAllocated: presentMoney(month.totalAllocatedPaisa),
+      totalAllocated: presentMoney(month.totalAllocatedMinor),
       teachers: month.teachers.map((teacher) => ({
         teacherId: teacher.teacherId,
         fullName: teacher.teacherName,
-        allocated: presentMoney(teacher.allocatedPaisa),
+        allocated: presentMoney(teacher.allocatedMinor),
       })),
     })),
-    grandTotal: presentMoney(history.grandTotalPaisa),
+    grandTotal: presentMoney(history.grandTotalMinor),
   };
 }

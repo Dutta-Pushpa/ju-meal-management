@@ -30,7 +30,6 @@ import { listAllLocations } from '../models/location.model.js';
 
 export interface LocationControllerDeps {
   db: Database;
-  timezone: string;
 }
 
 const NAME_MAX_LENGTH = 200;

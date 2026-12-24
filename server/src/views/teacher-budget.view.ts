@@ -1,55 +1,26 @@
 import type { TeacherBudgetSummaryRow } from '../models/teacher-budget.model.js';
 import type { BudgetEntryRow } from '../models/budget.model.js';
+import { monthLabel } from '../utils/dhaka-month.js';
+import { presentMoney } from '../utils/money.js';
+import { presentBalance } from './budget-admin.view.js';
 
-function money(amountPaisa: number) {
-  const sign = amountPaisa < 0 ? '-' : '';
-  return {
-    amountPaisa,
-    amountFormatted: `${sign}৳${(Math.abs(amountPaisa) / 100).toFixed(2)}`,
-  };
-}
-
-const MONTH_LABELS = [
-  'January',
-  'February',
-  'March',
-  'April',
-  'May',
-  'June',
-  'July',
-  'August',
-  'September',
-  'October',
-  'November',
-  'December',
-];
-
-function monthLabel(month: number): string {
-  return MONTH_LABELS[Math.min(Math.max(month, 1), 12) - 1]!;
-}
-
-export function presentTeacherBudget(
-  row: TeacherBudgetSummaryRow,
-  year: number,
-  month: number,
-) {
+export function presentTeacherBudget(row: TeacherBudgetSummaryRow, year: number, month: number) {
   const yearMonth = `${year}-${String(month).padStart(2, '0')}`;
+  // Day 0 of the next month is the last day of this one.
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
   return {
     year,
     month,
     period: {
       id: yearMonth,
-      name: `${monthLabel(month)} ${year}`,
+      name: monthLabel(year, month),
       startsOn: `${yearMonth}-01`,
-      endsOn: `${yearMonth}-31`,
+      endsOn: `${yearMonth}-${lastDay}`,
     },
     hasAllocation: row.has_allocation,
-    allocated: money(row.allocated_paisa),
-    adjusted: money(row.adjusted_paisa),
-    carryForward: money(row.carry_forward_paisa),
-    spent: money(row.spent_paisa),
-    refunded: money(row.refunded_paisa),
-    available: money(row.available_paisa),
+    ...presentBalance(row),
+    available: presentMoney(row.available_minor),
+    debtAllowance: presentMoney(row.debt_allowance_minor),
   };
 }
 
@@ -59,7 +30,7 @@ export function presentTeacherLedgerEntry(row: BudgetEntryRow) {
     teacherId: row.teacher_id,
     budgetPeriodId: row.budget_period_id ?? null,
     entryType: row.entry_type,
-    amount: money(row.amount_paisa),
+    amount: presentMoney(row.amount_minor),
     orderId: row.order_id ?? null,
     reason: row.reason,
     createdBy: row.created_by,

@@ -5,9 +5,9 @@ import { types } from 'pg';
  * integer can exceed the safe integer range of a JavaScript number and silently
  * losing precision on money would be unacceptable.
  *
- * Every money column in this schema holds paisa. Even a wildly implausible
- * ৳10 billion order is 1e12 paisa, far inside Number.MAX_SAFE_INTEGER, so the
- * API contract of an integer amountPaisa is safe to honour. Returning strings
+ * Every money column in this schema holds minor units. Even a wildly implausible
+ * ৳10 billion order is 1e12 minor units, far inside Number.MAX_SAFE_INTEGER, so the
+ * API contract of an integer amountMinor is safe to honour. Returning strings
  * would force every caller to convert, and would quietly turn any forgotten
  * conversion into string concatenation.
  *

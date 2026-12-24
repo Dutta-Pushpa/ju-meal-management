@@ -1,111 +1,97 @@
 import type { Request, Response } from 'express';
 import type { Database } from '../db/pool.js';
 import { currentUser } from '../middleware/auth.js';
-import { deleteUser, updateUser } from '../services/user-admin.service.js';
-import { presentUser } from '../views/auth.view.js';
+import {
+  deleteUser,
+  resetPassword as resetPasswordService,
+  updateUser,
+} from '../services/user-admin.service.js';
+import { presentUserRow } from '../views/auth.view.js';
 import {
   listActiveTeachers as listActiveTeacherRows,
   listManagedUsers as listManagedUserRows,
 } from '../models/user.model.js';
 import { badRequest } from '../utils/errors.js';
-import { requireBoolean, requireInt, requireObject, requireString, ValidationError } from '../utils/validation.js';
-import { isValidEmail } from '../services/auth.service.js';
+import { hasField, readPathId } from '../utils/request.js';
+import {
+  requireBoolean,
+  requireObject,
+  requireString,
+  ValidationError,
+} from '../utils/validation.js';
+import { requireEmail } from '../services/auth.service.js';
+
+const EDITABLE_FIELDS = ['isActive', 'fullName', 'email', 'designation'];
 
 export function patchUser(db: Database) {
   return async (req: Request, res: Response): Promise<void> => {
-    const actor = currentUser(req);
-    const rawId = req.params['id'];
-    if (typeof rawId !== 'string' || !/^\d+$/.test(rawId)) {
-      throw badRequest('id must be a positive integer.');
-    }
-    const userId = requireInt(Number(rawId), 'id', { min: 1 });
+    const userId = readPathId(req);
     const body = requireObject(req.body ?? {}, 'body');
-    const allowed = new Set(['isActive', 'fullName', 'email']);
-    if (Object.keys(body).some((key) => !allowed.has(key)))
-      throw badRequest('Only isActive, fullName, and email may be changed.');
-
-    let fullName: string | undefined;
-    if (Object.hasOwn(body, 'fullName')) {
-      fullName = requireString(body['fullName'], 'fullName', { minLength: 1, maxLength: 200 }).trim();
+    const fields = Object.keys(body);
+    if (fields.length === 0 || fields.some((key) => !EDITABLE_FIELDS.includes(key))) {
+      throw badRequest('Only isActive, fullName, email and designation may be changed.');
     }
 
-    let email: string | undefined;
-    if (Object.hasOwn(body, 'email')) {
-      const emailStr = requireString(body['email'], 'email', { maxLength: 254 }).trim();
-      if (!isValidEmail(emailStr)) {
-        throw new ValidationError([
-          { field: 'email', issue: 'invalid_format', message: 'email is not a valid address' },
-        ]);
-      }
-      email = emailStr;
-    }
-
-    const input = {
+    const designation = body['designation'];
+    const updated = await updateUser(db, {
       userId,
-      actorId: actor.id,
-      actorRole: actor.role,
-      ...(Object.hasOwn(body, 'isActive')
+      actorId: currentUser(req).id,
+      ...(hasField(body, 'isActive')
         ? { isActive: requireBoolean(body['isActive'], 'isActive') }
         : {}),
-      ...(fullName !== undefined ? { fullName } : {}),
-      ...(email !== undefined ? { email } : {}),
-    };
-    const updated = await updateUser(db, input);
-    res.status(200).json({
-      data: presentUser({
-        id: updated.id,
-        fullName: updated.full_name,
-        email: updated.email,
-        role: updated.role,
-        designation: updated.designation ?? null,
-        permissions: updated.permissions,
-        isActive: updated.is_active,
-        createdAt: updated.created_at,
-      }),
+      ...(hasField(body, 'fullName')
+        ? { fullName: requireString(body['fullName'], 'fullName', { maxLength: 200 }) }
+        : {}),
+      ...(hasField(body, 'email') ? { email: requireEmail(body['email']) } : {}),
+      ...(hasField(body, 'designation')
+        ? {
+            designation:
+              designation === null || designation === ''
+                ? null
+                : requireString(designation, 'designation', { maxLength: 200 }),
+          }
+        : {}),
     });
+    res.status(200).json({ data: presentUserRow(updated) });
+  };
+}
+
+/** POST /api/staff/users/:id/password: an administrator sets a temporary password. */
+export function resetPassword(deps: { db: Database; bcryptCost: number }) {
+  return async (req: Request, res: Response): Promise<void> => {
+    const userId = readPathId(req);
+    const { password } = requireObject(req.body ?? {}, 'body');
+    if (typeof password !== 'string') {
+      throw new ValidationError([
+        { field: 'password', issue: 'invalid_type', message: 'password must be a string' },
+      ]);
+    }
+    await resetPasswordService(deps.db, {
+      userId,
+      actorId: currentUser(req).id,
+      password,
+      bcryptCost: deps.bcryptCost,
+    });
+    res.status(200).json({ data: { id: userId } });
   };
 }
 
 export function removeUser(db: Database) {
   return async (req: Request, res: Response): Promise<void> => {
-    const actor = currentUser(req);
-    const rawId = req.params['id'];
-    if (typeof rawId !== 'string' || !/^\d+$/.test(rawId)) {
-      throw badRequest('id must be a positive integer.');
-    }
-    const userId = requireInt(Number(rawId), 'id', { min: 1 });
-    const result = await deleteUser(db, {
-      userId,
-      actorId: actor.id,
-      actorRole: actor.role,
-    });
+    const result = await deleteUser(db, { userId: readPathId(req), actorId: currentUser(req).id });
     res.status(200).json({ data: result });
   };
 }
 
-/** GET /api/staff/users — safe, non-secret user directory for authorized managers. */
+/** GET /api/staff/users: every account, without credentials, for administrators. */
 export function listManagedUsers(db: Database) {
   return async (_req: Request, res: Response): Promise<void> => {
     const rows = await listManagedUserRows(db);
-    res.status(200).json({
-      data: rows.map((row) =>
-        presentUser({
-          id: row.id,
-          fullName: row.full_name,
-          email: row.email,
-          role: row.role,
-          designation: row.designation,
-          permissions: row.permissions,
-          isActive: row.is_active,
-          createdAt: row.created_at,
-        }),
-      ),
-      meta: { total: rows.length },
-    });
+    res.status(200).json({ data: rows.map(presentUserRow), meta: { total: rows.length } });
   };
 }
 
-/** GET /api/staff/teachers — active teacher choices for budget allocation forms. */
+/** GET /api/staff/teachers: active teachers, for filters and forms. */
 export function listActiveTeachers(db: Database) {
   return async (_req: Request, res: Response): Promise<void> => {
     const rows = await listActiveTeacherRows(db);

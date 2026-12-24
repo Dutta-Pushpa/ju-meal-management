@@ -1,9 +1,11 @@
 import { Pool } from 'pg';
-// Applies the process-wide int8 parser. Imported for its side effect, so this
-// must stay above any use of pg in this file.
+// Apply the process-wide int8 and date parsers. Imported for their side effect,
+// so these must stay above any use of pg in this file.
 import './int8.js';
+import './date.js';
 import type { AppConfig } from '../config/env.js';
 import type { Logger } from '../utils/logger.js';
+import { isRetryableTransactionError } from '../utils/pg-errors.js';
 
 /**
  * The narrow surface of a PostgreSQL connection that this codebase depends on.
@@ -33,6 +35,9 @@ export interface Database extends Queryable {
 }
 
 export type IsolationLevel = 'READ COMMITTED' | 'REPEATABLE READ' | 'SERIALIZABLE';
+
+/** How often one transaction is tried before a conflict is reported as an error. */
+const MAX_TRANSACTION_ATTEMPTS = 10;
 
 export function createPool(config: AppConfig, logger: Logger): Pool {
   const pool = new Pool({
@@ -65,11 +70,34 @@ export function createPool(config: AppConfig, logger: Logger): Pool {
  * `isolation` defaults to READ COMMITTED. Order creation raises it to
  * SERIALIZABLE and additionally locks the teacher row, which is what stops two
  * simultaneous orders from both passing the balance check.
+ *
+ * PostgreSQL resolves some conflicts between concurrent transactions by failing
+ * one of them and expecting the client to run it again. That happens here, so
+ * `fn` may run more than once and must not have effects outside the database.
  */
 export async function withTransaction<T>(
   db: Database,
   fn: (tx: TransactionClient) => Promise<T>,
   isolation: IsolationLevel = 'READ COMMITTED',
+): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await runTransaction(db, fn, isolation);
+    } catch (error) {
+      if (attempt >= MAX_TRANSACTION_ATTEMPTS || !isRetryableTransactionError(error)) {
+        throw error;
+      }
+      // Random, growing pauses stop the same transactions colliding again. The
+      // connection has already gone back to the pool.
+      await new Promise((resolve) => setTimeout(resolve, Math.random() * 20 * attempt));
+    }
+  }
+}
+
+async function runTransaction<T>(
+  db: Database,
+  fn: (tx: TransactionClient) => Promise<T>,
+  isolation: IsolationLevel,
 ): Promise<T> {
   const client = await db.connect();
 

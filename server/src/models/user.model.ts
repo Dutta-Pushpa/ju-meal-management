@@ -20,6 +20,8 @@ export interface UserRow {
   permissions: Permission[];
   is_active: boolean;
   token_version: number;
+  /** An administrator chose the current password; the user must replace it. */
+  must_change_password: boolean;
   created_at: Date;
   updated_at: Date;
 }
@@ -27,7 +29,7 @@ export interface UserRow {
 /** Columns that are always returned. The password hash is added only where needed. */
 const USER_COLUMNS = `
   id, full_name, email, password_hash, role, designation, permissions, is_active,
-  token_version, created_at, updated_at
+  token_version, must_change_password, created_at, updated_at
 `;
 
 export interface CreateUserInput {
@@ -37,12 +39,13 @@ export interface CreateUserInput {
   role: Role;
   designation?: string | null;
   permissions: Permission[];
+  mustChangePassword?: boolean;
 }
 
 export async function insertUser(db: Queryable, input: CreateUserInput): Promise<UserRow> {
   const { rows } = await db.query<UserRow>(
-    `INSERT INTO users (full_name, email, password_hash, role, designation, permissions)
-     VALUES ($1, $2, $3, $4, $5, $6::jsonb)
+    `INSERT INTO users (full_name, email, password_hash, role, designation, permissions, must_change_password)
+     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)
      RETURNING ${USER_COLUMNS}`,
     [
       input.fullName,
@@ -51,6 +54,7 @@ export async function insertUser(db: Queryable, input: CreateUserInput): Promise
       input.role,
       input.designation ?? null,
       JSON.stringify(input.permissions),
+      input.mustChangePassword ?? false,
     ],
   );
 
@@ -87,35 +91,30 @@ export async function lockUserForManagement(
   return rows[0];
 }
 
-export async function countOtherActiveAdmins(db: Queryable, userId: number): Promise<number> {
-  const { rows } = await db.query<{ count: number }>(
-    `SELECT count(*)::int AS count FROM users WHERE role = 'ADMIN' AND is_active AND id <> $1`,
-    [userId],
+/**
+ * Lock every active administrator, in a fixed order, and return their ids.
+ *
+ * Two administrators removing each other at the same moment would otherwise both
+ * see the other one still active, leaving nobody able to manage the system.
+ */
+export async function lockActiveAdmins(db: Queryable): Promise<number[]> {
+  const { rows } = await db.query<{ id: number }>(
+    `SELECT id FROM users WHERE role = 'ADMIN' AND is_active ORDER BY id FOR UPDATE`,
   );
-  return rows[0]!.count;
+  return rows.map((row) => row.id);
 }
 
 export async function updateManagedUser(
   db: Queryable,
   userId: number,
-  input: {
-    isActive: boolean;
-    role: Role;
-    permissions: Permission[];
-    fullName?: string | undefined;
-    email?: string | undefined;
-  },
+  input: { isActive: boolean; fullName: string; email: string; designation: string | null },
 ): Promise<UserRow> {
   const { rows } = await db.query<UserRow>(
     `UPDATE users
-        SET is_active = $2,
-            full_name = COALESCE($3, full_name),
-            email = COALESCE($4, email),
-            token_version = token_version + 1,
-            updated_at = now()
+        SET is_active = $2, full_name = $3, email = $4, designation = $5
       WHERE id = $1
       RETURNING ${USER_COLUMNS}`,
-    [userId, input.isActive, input.fullName ?? null, input.email ?? null],
+    [userId, input.isActive, input.fullName, input.email, input.designation],
   );
   return rows[0]!;
 }
@@ -123,13 +122,6 @@ export async function updateManagedUser(
 export async function deleteUserById(db: Queryable, userId: number): Promise<boolean> {
   const { rowCount } = await db.query(`DELETE FROM users WHERE id = $1`, [userId]);
   return (rowCount ?? 0) > 0;
-}
-
-export async function revokeManagedUserSessions(db: Queryable, userId: number): Promise<void> {
-  await db.query(
-    `UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
-    [userId],
-  );
 }
 
 /**
@@ -146,6 +138,23 @@ export async function updatePasswordHash(
   await db.query('UPDATE users SET password_hash = $2 WHERE id = $1', [userId, passwordHash]);
 }
 
+/**
+ * Set a new password. `mustChange` is true when somebody other than the user
+ * chose it.
+ */
+export async function setPassword(
+  db: Queryable,
+  userId: number,
+  passwordHash: string,
+  mustChange: boolean,
+): Promise<void> {
+  await db.query('UPDATE users SET password_hash = $2, must_change_password = $3 WHERE id = $1', [
+    userId,
+    passwordHash,
+    mustChange,
+  ]);
+}
+
 /** Increment the token version, invalidating every token the user holds. */
 export async function bumpTokenVersion(db: Queryable, userId: number): Promise<number> {
   const { rows } = await db.query<{ token_version: number }>(
@@ -154,19 +163,6 @@ export async function bumpTokenVersion(db: Queryable, userId: number): Promise<n
   );
 
   return rows[0]!.token_version;
-}
-
-export async function setUserActive(
-  db: Queryable,
-  userId: number,
-  isActive: boolean,
-): Promise<UserRow | undefined> {
-  const { rows } = await db.query<UserRow>(
-    `UPDATE users SET is_active = $2 WHERE id = $1 RETURNING ${USER_COLUMNS}`,
-    [userId, isActive],
-  );
-
-  return rows[0];
 }
 
 // ---------------------------------------------------------------------
@@ -249,30 +245,13 @@ export async function revokeAllSessionsForUser(db: Queryable, userId: number): P
   return result.rowCount ?? 0;
 }
 
-/** Safe user list for staff administration; never selects password hashes or token versions. */
-export async function listManagedUsers(db: Queryable): Promise<
-  Array<{
-    id: number;
-    full_name: string;
-    email: string;
-    role: Role;
-    designation: string | null;
-    permissions: Permission[];
-    is_active: boolean;
-    created_at: Date;
-  }>
-> {
-  const { rows } = await db.query<{
-    id: number;
-    full_name: string;
-    email: string;
-    role: Role;
-    designation: string | null;
-    permissions: Permission[];
-    is_active: boolean;
-    created_at: Date;
-  }>(
-    `SELECT id, full_name, email, role, designation, permissions, is_active, created_at
+/** Every account for the user list; never selects password hashes or token versions. */
+export type ManagedUserRow = Omit<UserRow, 'password_hash' | 'token_version' | 'updated_at'>;
+
+export async function listManagedUsers(db: Queryable): Promise<ManagedUserRow[]> {
+  const { rows } = await db.query<ManagedUserRow>(
+    `SELECT id, full_name, email, role, designation, permissions, is_active,
+            must_change_password, created_at
        FROM users
       ORDER BY CASE role WHEN 'ADMIN' THEN 0 WHEN 'STAFF' THEN 1 ELSE 2 END,
                full_name, id`,

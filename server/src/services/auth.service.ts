@@ -1,5 +1,5 @@
 import type { Permission, Role } from '@ju/shared';
-import { conflict, forbidden, unauthorized } from '../utils/errors.js';
+import { badRequest, conflict, forbidden, unauthorized } from '../utils/errors.js';
 import {
   PASSWORD_MIN_LENGTH,
   assertPasswordAcceptable,
@@ -9,9 +9,11 @@ import {
 } from '../utils/password.js';
 import { type IssuedToken, signAccessToken, verifyAccessToken } from '../utils/token.js';
 import { isUniqueViolation } from '../utils/pg-errors.js';
+import { requireString, ValidationError } from '../utils/validation.js';
 import * as users from '../models/user.model.js';
 import { writeAudit } from '../models/audit.model.js';
-import type { Database, Queryable, TransactionClient } from '../db/pool.js';
+import { withTransaction, type Database, type Queryable } from '../db/pool.js';
+import { emailTaken } from './user-admin.service.js';
 
 /**
  * Authentication and account creation.
@@ -27,6 +29,9 @@ export interface AuthUser {
   role: Role;
   designation?: string | null;
   permissions: Permission[];
+  isActive: boolean;
+  mustChangePassword: boolean;
+  createdAt: Date;
 }
 
 export interface RegisterInput {
@@ -62,7 +67,7 @@ export interface AuthDeps {
   adminKey?: string;
 }
 
-function toAuthUser(row: users.UserRow): AuthUser {
+export function toAuthUser(row: users.ManagedUserRow): AuthUser {
   return {
     id: row.id,
     fullName: row.full_name,
@@ -72,12 +77,26 @@ function toAuthUser(row: users.UserRow): AuthUser {
     // permission list is only meaningful for staff and admin accounts.
     permissions: row.role === 'TEACHER' ? [] : (row.permissions ?? []),
     role: row.role,
+    isActive: row.is_active,
+    mustChangePassword: row.must_change_password,
+    createdAt: row.created_at,
   };
 }
 
 /** Basic email shape check. Deliberately permissive; deliverability is not knowable here. */
 export function isValidEmail(email: string): boolean {
   return email.length <= 254 && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email);
+}
+
+/** Read an address the way it is stored and compared: trimmed and lower case. */
+export function requireEmail(value: unknown): string {
+  const email = requireString(value, 'email', { maxLength: 254 }).toLowerCase();
+  if (!isValidEmail(email)) {
+    throw new ValidationError([
+      { field: 'email', issue: 'invalid_format', message: 'email is not a valid address' },
+    ]);
+  }
+  return email;
 }
 
 /**
@@ -100,10 +119,11 @@ export async function registerUser(
   // creation would create an account that could act beyond its role.
   const permissions: Permission[] = [];
 
-  // ADMIN registration requires the shared admin key, validated server-side,
-  // unless an existing administrator is creating the account.
+  // Anyone may sign up as a teacher where self-registration is open. STAFF and
+  // ADMIN accounts can see and change other people's data, so they need the
+  // shared admin key, unless an existing administrator is creating the account.
   // The key is never echoed back in responses or audit metadata.
-  if (input.role === 'ADMIN' && actor?.role !== 'ADMIN') {
+  if (input.role !== 'TEACHER' && actor?.role !== 'ADMIN') {
     if (!input.adminKey || input.adminKey !== deps.adminKey) {
       throw forbidden('The admin key is incorrect or missing.');
     }
@@ -115,7 +135,10 @@ export async function registerUser(
       email,
       passwordHash,
       role: input.role,
+      designation: input.designation ?? null,
       permissions,
+      // Somebody else knows this password, so it is only good for signing in once.
+      mustChangePassword: actor !== undefined,
     });
 
     await writeAudit(deps.db, {
@@ -133,6 +156,7 @@ export async function registerUser(
     // The unique index on lower(email) is what actually enforces uniqueness;
     // this branch only turns it into a meaningful message.
     if (isUniqueViolation(error)) {
+      if (actor?.role === 'ADMIN') throw await emailTaken(deps.db, email);
       throw conflict('EMAIL_ALREADY_EXISTS', 'An account with that email address already exists.');
     }
     throw error;
@@ -187,8 +211,28 @@ export async function login(
     await users.updatePasswordHash(deps.db, user.id, upgraded);
   }
 
+  const { token, sessionId } = await startSession(deps, deps.db, user, meta);
+
+  await writeAudit(deps.db, {
+    actorUserId: user.id,
+    action: 'auth.login',
+    entityType: 'user',
+    entityId: user.id,
+    metadata: { sessionId },
+  });
+
+  return { user: toAuthUser(user), token };
+}
+
+/** Record a session and issue the token that belongs to it. */
+async function startSession(
+  deps: AuthDeps,
+  db: Queryable,
+  user: users.UserRow,
+  meta: RequestMeta,
+): Promise<{ token: IssuedToken; sessionId: string }> {
   const expiresAt = new Date(Date.now() + deps.tokenLifetimeMinutes * 60_000);
-  const sessionId = await users.insertSession(deps.db, {
+  const sessionId = await users.insertSession(db, {
     userId: user.id,
     tokenVersion: user.token_version,
     ipAddress: meta.ipAddress,
@@ -207,16 +251,50 @@ export async function login(
     deps.jwtSecret,
     deps.tokenLifetimeMinutes,
   );
+  return { token, sessionId };
+}
 
-  await writeAudit(deps.db, {
-    actorUserId: user.id,
-    action: 'auth.login',
-    entityType: 'user',
-    entityId: user.id,
-    metadata: { sessionId },
+/**
+ * Replace the signed-in user's own password.
+ *
+ * Every existing session ends, including on other devices, and the caller gets
+ * a fresh one so that they can carry on.
+ */
+export async function changePassword(
+  deps: AuthDeps,
+  input: { userId: number; currentPassword: string; newPassword: string },
+  meta: RequestMeta,
+): Promise<LoginResult> {
+  const before = await users.findUserById(deps.db, input.userId);
+  if (!before || !(await verifyPassword(input.currentPassword, before.password_hash))) {
+    throw badRequest('The current password is incorrect.');
+  }
+  if (input.newPassword === input.currentPassword) {
+    throw badRequest('Choose a password that is different from the current one.');
+  }
+  assertPasswordAcceptable(input.newPassword);
+  const passwordHash = await hashPassword(input.newPassword, deps.bcryptCost);
+
+  return withTransaction(deps.db, async (tx) => {
+    const user = await users.lockUserForManagement(tx, input.userId);
+    // An administrator may have reset the password or closed the account while
+    // the new one was being hashed. Their change wins.
+    if (!user?.is_active || user.password_hash !== before.password_hash) {
+      throw unauthorized('This session has been signed out.');
+    }
+    await users.setPassword(tx, user.id, passwordHash, false);
+    await revokeAllForUser(tx, user.id);
+    const updated = (await users.findUserById(tx, user.id))!;
+    const { token } = await startSession(deps, tx, updated, meta);
+    await writeAudit(tx, {
+      actorUserId: user.id,
+      action: 'auth.password_changed',
+      entityType: 'user',
+      entityId: user.id,
+      metadata: {},
+    });
+    return { user: toAuthUser(updated), token };
   });
-
-  return { user: toAuthUser(user), token };
 }
 
 /**
@@ -271,7 +349,7 @@ export async function logout(db: Queryable, token: string, jwtSecret: string): P
  * Used when a password changes or an account is deactivated, where keeping
  * existing tokens alive would defeat the purpose.
  */
-export async function revokeAllForUser(db: TransactionClient, userId: number): Promise<void> {
+export async function revokeAllForUser(db: Queryable, userId: number): Promise<void> {
   await users.bumpTokenVersion(db, userId);
   await users.revokeAllSessionsForUser(db, userId);
 }

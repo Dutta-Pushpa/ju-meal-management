@@ -1,59 +1,51 @@
-import type { OrderItemRow } from '../models/order.model.js';
-import type { StaffOrderRow } from '../models/staff-order.model.js';
+import type { StaffOrderItemRow, StaffOrderRow } from '../models/staff-order.model.js';
+import type { getGroupedStaffOrders } from '../services/staff-order.service.js';
+import { presentMoney } from '../utils/money.js';
 
-function money(amountPaisa: number) {
-  return { amountPaisa, amountFormatted: `৳${(amountPaisa / 100).toFixed(2)}` };
-}
-
-export function presentStaffOrder(row: StaffOrderRow, items: OrderItemRow[]) {
+export function presentStaffOrder(row: StaffOrderRow, items: StaffOrderItemRow[]) {
   return {
     id: row.id,
     teacher: { id: row.teacher_id, fullName: row.teacher_name },
     foodLocation: { id: row.food_location_id, name: row.location_name },
     orderDate: row.order_date,
     status: row.status,
-    total: money(row.total_paisa),
+    /** What the teacher is charged: the actual cost once it is known. */
+    total: presentMoney(row.total_minor),
+    /** What the dishes cost when they were ordered. */
+    orderedTotal: presentMoney(row.ordered_minor),
     alternativeItemName: row.alternative_item_name,
-    alternativeUnitPrice: row.alternative_unit_price_paisa
-      ? money(row.alternative_unit_price_paisa)
-      : null,
-    items: items.map((item) => ({ name: item.item_name_snapshot, quantity: item.quantity })),
+    alternativeUnitPrice:
+      row.alternative_unit_price_minor === null
+        ? null
+        : presentMoney(row.alternative_unit_price_minor),
+    items: items.map((item) => ({
+      name: item.item_name_snapshot,
+      quantity: item.quantity,
+      unitPrice: presentMoney(item.unit_price_minor_snapshot),
+      lineTotal: presentMoney(item.line_total_minor),
+      notes: item.notes,
+    })),
     confirmedAt: row.confirmed_at.toISOString(),
+    deliveredAt: row.delivered_at?.toISOString() ?? null,
+    deliveredBy: row.delivered_by_name,
   };
 }
 
-export function presentGroupedOrders(result: {
-  date: string;
-  orderCount: number;
-  locations: Array<{
-    location: { id: number; name: string };
-    teacherCount: number;
-    totalPaisa: number;
-    itemSummary: Array<{ name: string; quantity: number }>;
-    orders: Array<{
-      id: number;
-      teacherName: string;
-      items: Array<{ name: string; quantity: number }>;
-      totalPaisa: number;
-    }>;
-  }>;
-  dailyTotalPaisa: number;
-}) {
+export function presentGroupedOrders(result: Awaited<ReturnType<typeof getGroupedStaffOrders>>) {
   return {
     date: result.date,
     orderCount: result.orderCount,
     locations: result.locations.map((group) => ({
       location: group.location,
       teacherCount: group.teacherCount,
-      total: money(group.totalPaisa),
+      total: presentMoney(group.totalMinor),
+      progress: group.progress,
       itemSummary: group.itemSummary,
-      orders: group.orders.map((order) => ({
-        id: order.id,
-        teacherName: order.teacherName,
-        items: order.items,
-        total: money(order.totalPaisa),
+      orders: group.orders.map(({ row, items }) => ({
+        ...presentStaffOrder(row, items),
+        teacherName: row.teacher_name,
       })),
     })),
-    dailyTotal: money(result.dailyTotalPaisa),
+    dailyTotal: presentMoney(result.dailyTotalMinor),
   };
 }

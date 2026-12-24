@@ -142,34 +142,32 @@ export async function updateLocation(
   return rows[0];
 }
 
+/** Lock a location, so that no order can be placed there until the change is done. */
+export async function lockLocation(db: Queryable, id: number): Promise<LocationRow | undefined> {
+  const { rows } = await db.query<LocationRow>(
+    `SELECT ${LOCATION_COLUMNS} FROM food_locations WHERE id = $1 FOR UPDATE`,
+    [id],
+  );
+  return rows[0];
+}
+
 /**
- * Count the location's non-cancelled orders that fall inside the budget period
- * currently in effect.
- *
- * This is the check behind the rule that a location with live orders cannot be
- * deactivated: pulling a vendor out from under orders that were already placed
- * for this period would strand them. "Now" is resolved in the application
- * timezone, never from a client-supplied date, and the overlap is expressed as a
- * range test so it does not depend on the order date equalling today.
+ * Count orders for today or later that still have to be delivered from a
+ * location. Closing it would leave those teachers without their meal. Orders
+ * from past days no longer count, however they were left.
  */
-export async function countBlockingOrdersInCurrentPeriod(
+export async function countOpenOrders(
   db: Queryable,
   locationId: number,
-  timezone: string,
+  today: string,
 ): Promise<number> {
   const { rows } = await db.query<{ count: number }>(
-    `SELECT count(*)::int AS count
-       FROM orders o
-       JOIN budget_periods p
-         ON o.order_date BETWEEN p.starts_on AND p.ends_on
-      WHERE o.food_location_id = $1
-        AND o.status <> 'CANCELLED'
-        AND p.is_active
-        AND (now() AT TIME ZONE $2)::date BETWEEN p.starts_on AND p.ends_on`,
-    [locationId, timezone],
+    `SELECT count(*)::int AS count FROM orders
+      WHERE food_location_id = $1 AND order_date >= $2::date
+        AND status NOT IN ('DELIVERED', 'CANCELLED')`,
+    [locationId, today],
   );
-
-  return rows[0]?.count ?? 0;
+  return rows[0]!.count;
 }
 
 /** All locations for the management interface, including soft-deactivated rows. */
