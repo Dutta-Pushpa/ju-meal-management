@@ -1,298 +1,121 @@
-// Monthly budget planning for administrators.
-//
-// Replaces the legacy "budget periods" admin page. The admin plans budgets per
-// calendar month: every active teacher appears in the table with the budget
-// allocated to them for the selected month and the remaining balance (which
-// includes carry-forward from previous months shown in red when it is
-// negative). Each row has an edit action to increase or decrease the budget.
-import { Fragment, useCallback, useEffect, useState, type FormEvent } from 'react';
-import { api, asMessage, currentDhakaMonth, hasPermission, money } from '../../api';
+import { useCallback, useState, type FormEvent } from 'react';
+import { api, apiAll, ApiError, apiWithMeta, queryString } from '../../api';
+import { count, dhakaTime, minorToTaka, money, takaToMinor } from '../../format';
+import { useAction, useLoad } from '../../hooks';
+import { Icon } from '../../icons';
+import { BudgetRing } from '../../BudgetRing';
+import { BalanceDonut } from '../../BalanceDonut';
 import type {
   BudgetRequest,
   LedgerEntry,
-  MonthTransaction,
+  MonthlyBudgetMeta,
   MonthlyBudgetRow,
   User,
 } from '../../types';
 import {
   Alert,
+  Amount,
   Button,
   Card,
   Empty,
   Field,
+  Figures,
   Input,
   Loading,
+  Modal,
+  Nothing,
   PageHeader,
-  Select,
-  StatCard,
+  Person,
+  RowMenu,
+  SearchInput,
   TableWrap,
+  Tabs,
+  useSort,
 } from '../../ui';
 
-interface TeacherListItem {
-  id: number;
-  fullName: string;
-  email: string;
-}
+/**
+ * The current month's budget: what every teacher started with, was given, spent
+ * and has left. Administrators work on it; staff can only read it.
+ *
+ * What is left over, or owed, moves into the next month by itself: the server
+ * adds up the ledger, so there is nothing to close at the end of a month.
+ */
 
-const MONTH_NAMES = [
-  'January',
-  'February',
-  'March',
-  'April',
-  'May',
-  'June',
-  'July',
-  'August',
-  'September',
-  'October',
-  'November',
-  'December',
-];
+type Kind = 'allocate' | 'cash' | 'reduce';
+type Dialog = { kind: Kind | 'details'; row: MonthlyBudgetRow };
+type Filter = 'all' | 'unallocated' | 'debt';
 
-function splitMonth(monthValue: string): { year: number; month: number } {
-  const [year, month] = monthValue.split('-').map(Number);
-  return { year: year ?? 0, month: month ?? 0 };
-}
-
-function moneyCell(value: number): number {
-  return Math.round(value);
-}
-
-function formatMonthLabel(year: number, month: number): string {
-  return `${MONTH_NAMES[Math.min(Math.max(month, 1), 12) - 1] ?? ''} ${year}`;
-}
+const GRID = '/staff/budgets/monthly';
 
 export function AdminBudget({ token, user }: { token: string; user: User }) {
-  const [monthValue, setMonthValue] = useState(currentDhakaMonth());
-  const [rows, setRows] = useState<MonthlyBudgetRow[]>([]);
-  const [transactions, setTransactions] = useState<MonthTransaction[]>([]);
-  const [teachers, setTeachers] = useState<TeacherListItem[]>([]);
-  const [transactionTeacher, setTransactionTeacher] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [editingId, setEditingId] = useState<number | null>(null);
-  const [editForm, setEditForm] = useState({ amountTaka: '', reason: '' });
-  const [allocateForm, setAllocateForm] = useState({
-    teacherId: '',
-    amountTaka: '',
-    reason: 'Monthly meal budget allocation',
-  });
-  const [requests, setRequests] = useState<BudgetRequest[]>([]);
-  const [detailTeacherId, setDetailTeacherId] = useState<number | null>(null);
-  const [detailLedger, setDetailLedger] = useState<LedgerEntry[]>([]);
-  const [detailTransactions, setDetailTransactions] = useState<MonthTransaction[]>([]);
-
-  const canAllocate = hasPermission(user.role, user.permissions, 'budgets:allocate');
-  const canAdjust = hasPermission(user.role, user.permissions, 'budgets:adjust');
-  const canView = hasPermission(user.role, user.permissions, 'budgets:view');
-
-  const { year, month } = splitMonth(monthValue);
-
-  // Drill-down data for the selected teacher profile card.
-  useEffect(() => {
-    if (detailTeacherId === null || !year || !month) return;
-    let cancelled = false;
-    Promise.all([
-      api<LedgerEntry[]>(
-        `/staff/budgets/ledger?teacherId=${detailTeacherId}&year=${year}&month=${month}&perPage=100`,
-        { token },
-      ),
-      api<MonthTransaction[]>(
-        `/staff/budgets/transactions?teacherId=${detailTeacherId}&year=${year}&month=${month}&perPage=100`,
-        { token },
-      ),
-    ])
-      .then(([ledgerRows, transactionRows]) => {
-        if (cancelled) return;
-        setDetailLedger(ledgerRows);
-        setDetailTransactions(transactionRows);
-      })
-      .catch((e) => {
-        if (!cancelled) setError(asMessage(e));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [token, detailTeacherId, year, month]);
-
-  const loadAll = useCallback(async () => {
-    if (!year || !month) return;
-    setError('');
-    try {
-      const [budgetRows, transactionRows] = await Promise.all([
-        canView
-          ? api<MonthlyBudgetRow[]>(`/staff/budgets/monthly?year=${year}&month=${month}`, { token })
-          : Promise.resolve([] as MonthlyBudgetRow[]),
-        canView
-          ? api<MonthTransaction[]>(
-              `/staff/budgets/transactions?year=${year}&month=${month}${transactionTeacher ? `&teacherId=${transactionTeacher}` : ''}&perPage=100`,
-              { token },
-            )
-          : Promise.resolve([] as MonthTransaction[]),
-      ]);
-      setRows(budgetRows);
-      setTransactions(transactionRows);
-      if (!teachers.length) {
-        setTeachers(
-          budgetRows.map((row) => ({
-            id: row.teacher.id,
-            fullName: row.teacher.fullName,
-            email: row.teacher.email,
-          })),
-        );
-        if (budgetRows[0]) {
-          setAllocateForm((f) => ({ ...f, teacherId: f.teacherId || String(budgetRows[0]!.teacher.id) }));
-        }
-      }
-    } catch (e) {
-      setError(asMessage(e));
-    } finally {
-      setLoading(false);
-    }
-  }, [token, year, month, canView, transactionTeacher, teachers.length]);
-
-  useEffect(() => {
-    setLoading(true);
-    void loadAll();
-  }, [loadAll]);
-
-  const loadRequests = useCallback(async () => {
-    if (!canView) return;
-    try {
-      setRequests(await api<BudgetRequest[]>('/staff/budget-requests?status=pending&perPage=50', { token }));
-    } catch (e) {
-      setError(asMessage(e));
-    }
-  }, [token, canView]);
-
-  useEffect(() => {
-    void loadRequests();
-  }, [loadRequests]);
-
-  async function decideRequest(id: number, decision: 'approved' | 'rejected') {
-    setBusy(true);
-    setError('');
-    setSuccess('');
-    try {
-      await api(`/staff/budget-requests/${id}/decision`, {
-        token,
-        method: 'POST',
-        body: { decision },
-      });
-      setSuccess(
-        decision === 'approved'
-          ? 'Request approved. The budget or debt allowance was updated.'
-          : 'Request rejected.',
-      );
-      await loadRequests();
-      await loadAll();
-    } catch (e) {
-      setError(asMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function allocate(e: FormEvent) {
-    e.preventDefault();
-    const amount = Number(allocateForm.amountTaka);
-    if (!Number.isFinite(amount) || amount <= 0) {
-      setError('Allocation must be a positive amount.');
-      return;
-    }
-    setBusy(true);
-    setError('');
-    setSuccess('');
-    try {
-      await api('/staff/budgets/allocations', {
-        token,
-        method: 'POST',
-        body: {
-          teacherId: Number(allocateForm.teacherId),
-          year,
-          month,
-          amountPaisa: Math.round(amount * 100),
-          reason: allocateForm.reason.trim() || 'Monthly allocation',
-        },
-      });
-      setSuccess(
-        `Allocated ${money(Math.round(amount * 100))} for ${formatMonthLabel(year, month)}.`,
-      );
-      setAllocateForm((f) => ({ ...f, amountTaka: '' }));
-      await loadAll();
-    } catch (e) {
-      setError(asMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  function startEdit(id: number) {
-    setError('');
-    setSuccess('');
-    setEditingId(id);
-    setEditForm({ amountTaka: '', reason: '' });
-  }
-
-  function cancelEdit() {
-    setEditingId(null);
-    setEditForm({ amountTaka: '', reason: '' });
-  }
-
-  async function saveEdit(e: FormEvent) {
-    e.preventDefault();
-    if (editingId === null) return;
-    const delta = Number(editForm.amountTaka);
-    if (!Number.isFinite(delta) || delta === 0) {
-      setError('Enter an amount to increase or decrease. Use a minus sign to decrease.');
-      return;
-    }
-    if (!editForm.reason.trim()) {
-      setError('A reason is required when editing a teacher budget.');
-      return;
-    }
-    setBusy(true);
-    setError('');
-    setSuccess('');
-    try {
-      await api('/staff/budgets/adjustments', {
-        token,
-        method: 'POST',
-        body: {
-          teacherId: editingId,
-          year,
-          month,
-          amountPaisa: Math.round(delta * 100),
-          reason: editForm.reason.trim(),
-        },
-      });
-      setSuccess(
-        `Budget for ${rows.find((r) => r.teacher.id === editingId)?.teacher.fullName ?? 'teacher'} updated by ${money(Math.round(delta * 100))}.`,
-      );
-      cancelEdit();
-      await loadAll();
-    } catch (e) {
-      setError(asMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const totalAllocated = rows.reduce(
-    (sum, row) => sum + moneyCell(row.allocated.amountPaisa) + moneyCell(row.adjusted.amountPaisa),
-    0,
+  const canEdit = user.role === 'ADMIN';
+  const { data, error, loading, reload } = useLoad(
+    () => apiWithMeta<MonthlyBudgetRow[], MonthlyBudgetMeta>(GRID, { token }),
+    [token],
   );
-  const totalRemaining = rows.reduce((sum, row) => sum + moneyCell(row.remaining.amountPaisa), 0);
-  const negativeCount = rows.filter((row) => row.remaining.amountPaisa < 0).length;
+  const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState<Filter>('all');
+  const [dialog, setDialog] = useState<Dialog>();
+  const [success, setSuccess] = useState('');
+  const close = useCallback(() => setDialog(undefined), []);
+
+  async function saved(message: string) {
+    setDialog(undefined);
+    setSuccess(message);
+    await reload();
+  }
+
+  const rows = data?.data ?? [];
+  const shown = rows.filter(
+    (row) =>
+      (filter === 'all' ||
+        (filter === 'debt'
+          ? row.remaining.amountMinor < 0
+          : row.teacher.isActive && !row.hasAllocation)) &&
+      `${row.teacher.fullName} ${row.teacher.email}`
+        .toLowerCase()
+        .includes(search.trim().toLowerCase()),
+  );
+  const { sorted, heading } = useSort(
+    shown,
+    {
+      name: (row) => row.teacher.fullName,
+      spent: (row) => row.netSpent.amountMinor,
+      balance: (row) => row.remaining.amountMinor,
+    },
+    { by: 'name' },
+  );
+
+  if (!data) {
+    return (
+      <>
+        <PageHeader title="Monthly budget" />
+        {error && <Alert>{error}</Alert>}
+        {loading && <Loading />}
+      </>
+    );
+  }
+
+  const { meta } = data;
+  const { totals, month } = meta;
+  const hasCorrections = rows.some((row) => row.adjusted.amountMinor !== 0);
+  const added =
+    totals.allocated.amountMinor + totals.cashAdded.amountMinor + totals.adjusted.amountMinor;
 
   return (
     <>
       <PageHeader
-        eyebrow="BUDGET ADMINISTRATION"
-        title="Monthly budget planning"
-        description="Allocate and edit each teacher's budget for the selected month. The six-month allocation history lives in the Reports section."
+        title={`Budget for ${month.label}`}
+        description={
+          canEdit
+            ? 'Teachers pay in advance. Money left at the end of a month is credited to the next one, and overspending is taken off it, automatically.'
+            : 'What every teacher was given, has spent and has left this month. Only an administrator can change it.'
+        }
+        action={
+          <Button variant="secondary" onClick={() => void reload()}>
+            <Icon name="refresh" /> Refresh
+          </Button>
+        }
       />
       {error && <Alert>{error}</Alert>}
       {success && (
@@ -300,565 +123,624 @@ export function AdminBudget({ token, user }: { token: string; user: User }) {
           {success}
         </Alert>
       )}
-      <Card className="filter-card">
-        <Field label="Budget month">
+      <div className="content-grid grid-wide-left">
+        <Card>
+          <div className="card-heading">
+            <h2>Department total</h2>
+          </div>
+          <div className="summary">
+            <BudgetRing
+              size={148}
+              fundsMinor={totals.carryForward.amountMinor + added}
+              spentMinor={totals.netSpent.amountMinor}
+            />
+            <Figures
+              items={[
+                {
+                  label: 'Balance now',
+                  value: money(totals.remaining.amountMinor),
+                  detail: meta.inDebt
+                    ? `${count(meta.inDebt, 'teacher')} below zero`
+                    : 'Nobody is below zero',
+                  tone: totals.remaining.amountMinor < 0 ? 'danger' : undefined,
+                },
+                {
+                  label: 'Spent on meals',
+                  value: money(totals.netSpent.amountMinor),
+                  detail: count(
+                    rows.reduce((sum, row) => sum + row.orderCount, 0),
+                    'order',
+                  ),
+                },
+                {
+                  label: 'Added this month',
+                  value: money(added),
+                  detail: (
+                    <>
+                      <span>{money(totals.allocated.amountMinor)} allocated</span>
+                      <span>{money(totals.cashAdded.amountMinor)} cash</span>
+                      {totals.adjusted.amountMinor !== 0 && (
+                        <span>{money(totals.adjusted.amountMinor)} corrections</span>
+                      )}
+                    </>
+                  ),
+                },
+                {
+                  label: 'From last month',
+                  value: money(totals.carryForward.amountMinor),
+                  detail: 'Left over, less what was owed',
+                },
+              ]}
+            />
+          </div>
+        </Card>
+        <Card>
+          <div className="card-heading">
+            <h2>How teachers stand</h2>
+          </div>
+          <BalanceDonut rows={rows} />
+        </Card>
+      </div>
+      {canEdit && meta.withoutAllocation > 0 && (
+        <AllocateRemaining token={token} meta={meta} onSaved={saved} />
+      )}
+      {canEdit && <PendingRequests token={token} onSaved={saved} />}
+      <Card>
+        <div className="toolbar">
+          <div>
+            <h2>Teachers</h2>
+            <p>Balance = from last month + added − spent</p>
+          </div>
+          <div className="button-row">
+            <Tabs
+              label="Show"
+              value={filter}
+              onChange={setFilter}
+              options={[
+                { value: 'all', label: 'All', count: rows.length },
+                { value: 'unallocated', label: 'No budget yet', count: meta.withoutAllocation },
+                { value: 'debt', label: 'Below zero', count: meta.inDebt },
+              ]}
+            />
+            <SearchInput
+              label="Search teachers"
+              placeholder="Search teacher"
+              value={search}
+              onChange={setSearch}
+            />
+          </div>
+        </div>
+        {shown.length === 0 ? (
+          <Empty title="No teachers to show" />
+        ) : (
+          <TableWrap stack="wide">
+            <thead>
+              <tr>
+                {heading('name', 'Teacher')}
+                <th className="align-right">From last month</th>
+                <th className="align-right">Allocated</th>
+                <th className="align-right">Cash added</th>
+                {hasCorrections && <th className="align-right">Corrections</th>}
+                {heading('spent', 'Spent', true)}
+                {heading('balance', 'Balance', true)}
+                {canEdit && (
+                  <th>
+                    <span className="sr-only">Actions</span>
+                  </th>
+                )}
+              </tr>
+            </thead>
+            <tbody>
+              {sorted.map((row) => (
+                <tr
+                  key={row.teacher.id}
+                  className={
+                    !row.teacher.isActive ? 'row-off' : row.hasAllocation ? undefined : 'row-open'
+                  }
+                >
+                  <td>
+                    <Person
+                      name={row.teacher.fullName}
+                      note={!row.teacher.isActive && '(inactive)'}
+                      detail={
+                        row.debtAllowance.amountMinor > 0 &&
+                        `May owe ${money(row.debtAllowance.amountMinor)}`
+                      }
+                    />
+                  </td>
+                  <td className="align-right" data-label="From last month">
+                    <Amount value={row.carryForward} />
+                  </td>
+                  <td className="align-right" data-label="Allocated">
+                    {row.hasAllocation ? (
+                      <Amount value={row.allocated} />
+                    ) : (
+                      <span className="muted">Not yet</span>
+                    )}
+                  </td>
+                  <td className="align-right" data-label="Cash added">
+                    {row.cashAdded.amountMinor ? <Amount value={row.cashAdded} /> : <Nothing />}
+                  </td>
+                  {hasCorrections && (
+                    <td className="align-right" data-label="Corrections">
+                      {row.adjusted.amountMinor ? <Amount value={row.adjusted} /> : <Nothing />}
+                    </td>
+                  )}
+                  <td className="align-right" data-label="Spent">
+                    <div className="with-ring">
+                      <span>
+                        <Amount value={row.netSpent} />
+                        <small className="table-subtitle">{count(row.orderCount, 'order')}</small>
+                      </span>
+                      <BudgetRing
+                        fundsMinor={row.remaining.amountMinor + row.netSpent.amountMinor}
+                        spentMinor={row.netSpent.amountMinor}
+                      />
+                    </div>
+                  </td>
+                  <td className="align-right cell-strong" data-label="Balance">
+                    <Amount value={row.remaining} />
+                  </td>
+                  {canEdit && (
+                    <td>
+                      <div className="button-row table-actions">
+                        {row.teacher.isActive && (
+                          <Button
+                            variant={row.hasAllocation ? 'secondary' : 'primary'}
+                            onClick={() =>
+                              setDialog({ kind: row.hasAllocation ? 'cash' : 'allocate', row })
+                            }
+                          >
+                            {row.hasAllocation ? 'Add cash' : 'Allocate'}
+                          </Button>
+                        )}
+                        <RowMenu
+                          label={`More for ${row.teacher.fullName}`}
+                          items={[
+                            ...(row.teacher.isActive && !row.hasAllocation
+                              ? [
+                                  {
+                                    label: 'Add cash',
+                                    onSelect: () => setDialog({ kind: 'cash' as const, row }),
+                                  },
+                                ]
+                              : []),
+                            {
+                              label: 'All entries and debt limit',
+                              onSelect: () => setDialog({ kind: 'details', row }),
+                            },
+                            {
+                              label: 'Take money off',
+                              danger: true,
+                              onSelect: () => setDialog({ kind: 'reduce', row }),
+                            },
+                          ]}
+                        />
+                      </div>
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </TableWrap>
+        )}
+      </Card>
+      {dialog && dialog.kind !== 'details' && (
+        <MoneyDialog
+          key={dialog.kind}
+          token={token}
+          kind={dialog.kind}
+          row={dialog.row}
+          monthLabel={month.label}
+          onClose={close}
+          onSaved={saved}
+        />
+      )}
+      {dialog?.kind === 'details' && (
+        <DetailsDialog
+          token={token}
+          row={dialog.row}
+          month={month}
+          onReduce={() => setDialog({ kind: 'reduce', row: dialog.row })}
+          onClose={close}
+          onSaved={saved}
+        />
+      )}
+    </>
+  );
+}
+
+const WORDING: Record<Kind, { title: string; button: string; path: string; reason: string }> = {
+  allocate: {
+    title: 'Allocate the month’s budget',
+    button: 'Allocate',
+    path: '/staff/budgets/allocations',
+    reason: 'Monthly allocation',
+  },
+  cash: {
+    title: 'Add cash',
+    button: 'Add cash',
+    path: '/staff/budgets/cash',
+    reason: 'Cash received',
+  },
+  reduce: {
+    title: 'Take money off',
+    button: 'Reduce balance',
+    path: '/staff/budgets/adjustments',
+    reason: '',
+  },
+};
+
+/** Put money in, or take it off, with the balance that results shown first. */
+function MoneyDialog({
+  token,
+  kind,
+  row,
+  monthLabel,
+  onClose,
+  onSaved,
+}: {
+  token: string;
+  kind: Kind;
+  row: MonthlyBudgetRow;
+  monthLabel: string;
+  onClose: () => void;
+  onSaved: (message: string) => Promise<void>;
+}) {
+  const wording = WORDING[kind];
+  const [taka, setTaka] = useState('');
+  const [reason, setReason] = useState(wording.reason);
+  /** Set once the server has asked whether going below zero is meant. */
+  const [allowNegative, setAllowNegative] = useState(false);
+  const action = useAction();
+  const amount = takaToMinor(taka);
+  const signed = kind === 'reduce' ? -(amount ?? 0) : (amount ?? 0);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    let message = '';
+    const done = await action.run(async () => {
+      if (!amount) throw new Error('Enter an amount in taka, up to 100,000.');
+      try {
+        await api(wording.path, {
+          token,
+          method: 'POST',
+          body: {
+            teacherId: row.teacher.id,
+            amountMinor: signed,
+            reason: reason.trim(),
+            ...(allowNegative ? { allowNegative } : {}),
+          },
+        });
+      } catch (error) {
+        if (error instanceof ApiError && error.code === 'BALANCE_WOULD_BE_NEGATIVE') {
+          setAllowNegative(true);
+        }
+        throw error;
+      }
+      message = `${row.teacher.fullName}: ${money(amount)} ${kind === 'reduce' ? 'taken off' : 'added'}.`;
+      return message;
+    });
+    if (done) await onSaved(message);
+  }
+
+  return (
+    <Modal title={wording.title} onClose={onClose}>
+      <p>
+        {row.teacher.fullName} · {monthLabel}
+      </p>
+      <form className="form-stack" onSubmit={(e) => void submit(e)}>
+        <Field label="Amount (৳)">
           <Input
-            type="month"
+            autoFocus
             required
-            value={monthValue}
+            inputMode="decimal"
+            placeholder="e.g. 2000"
+            value={taka}
             onChange={(e) => {
-              setMonthValue(e.target.value);
-              cancelEdit();
+              setTaka(e.target.value);
+              setAllowNegative(false);
             }}
           />
         </Field>
-        <span className="field-hint">{formatMonthLabel(year, month)}</span>
-      </Card>
-      {loading ? (
-        <Loading />
-      ) : (
-        <>
-          {canView && (
-            <div className="stat-grid">
-              <StatCard
-                label="Total allocated"
-                value={money(totalAllocated)}
-                detail="All teachers this month"
-                tone="violet"
-                symbol="↗"
-              />
-              <StatCard
-                label="Total remaining"
-                value={money(totalRemaining)}
-                detail="Including carry-forward"
-                tone="green"
-                symbol="৳"
-              />
-              <StatCard
-                label="Teachers over budget"
-                value={String(negativeCount)}
-                detail="Deducted from next month"
-                tone="orange"
-                symbol="↘"
-              />
-            </div>
-          )}
-
-          {canView && (
+        <Field label={kind === 'reduce' ? 'Reason (the teacher sees it)' : 'Note'}>
+          <Input
+            required
+            maxLength={500}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+          />
+        </Field>
+        <dl className="sum-list">
+          {kind === 'allocate' && row.carryForward.amountMinor < 0 && (
             <>
-              <div className="profile-grid">
-                {rows.map((row) => (
-                  <Card
-                    key={row.teacher.id}
-                    className={`teacher-profile ${detailTeacherId === row.teacher.id ? 'selected' : ''}`}
-                  >
-                    <div className="profile-head">
-                      <span className="avatar">
-                        {row.teacher.fullName.trim().slice(0, 1).toUpperCase()}
-                      </span>
-                      <span className="profile-name">
-                        <strong>{row.teacher.fullName}</strong>
-                        <small>{row.teacher.email}</small>
-                      </span>
-                    </div>
-                    <div className="profile-figures">
-                      <span>
-                        <small>Remaining</small>
-                        <strong
-                          className={row.remaining.amountPaisa < 0 ? 'amount-negative' : ''}
-                        >
-                          {row.remaining.amountPaisa < 0
-                            ? `−${money(Math.abs(row.remaining.amountPaisa))}`
-                            : money(row.remaining.amountPaisa)}
-                        </strong>
-                      </span>
-                      <span>
-                        <small>Allocated</small>
-                        <strong>
-                          {moneyCell(row.allocated.amountPaisa) + moneyCell(row.adjusted.amountPaisa) >
-                          0
-                            ? money(
-                                moneyCell(row.allocated.amountPaisa) +
-                                  moneyCell(row.adjusted.amountPaisa),
-                              )
-                            : '—'}
-                        </strong>
-                      </span>
-                    </div>
-                    <Button
-                      variant="secondary"
-                      onClick={() =>
-                        setDetailTeacherId(
-                          detailTeacherId === row.teacher.id ? null : row.teacher.id,
-                        )
-                      }
-                    >
-                      {detailTeacherId === row.teacher.id ? 'Close details' : 'View details'}
-                    </Button>
-                  </Card>
-                ))}
-              </div>
-
-              {detailTeacherId !== null && (
-                <Card>
-                  <div className="card-heading">
-                    <div>
-                      <h2>
-                        {rows.find((r) => r.teacher.id === detailTeacherId)?.teacher.fullName ??
-                          'Teacher'}{' '}
-                        — {formatMonthLabel(year, month)}
-                      </h2>
-                      <p>Ledger entries and meal orders for this teacher in the selected month.</p>
-                    </div>
-                    <Button variant="ghost" onClick={() => setDetailTeacherId(null)}>
-                      ✕ Close
-                    </Button>
-                  </div>
-                  <div className="card-heading">
-                    <div>
-                      <h3>Budget ledger</h3>
-                    </div>
-                    <span className="record-count">{detailLedger.length} entries</span>
-                  </div>
-                  {detailLedger.length ? (
-                    <TableWrap>
-                      <thead>
-                        <tr>
-                          <th>Type</th>
-                          <th>Date</th>
-                          <th>Reference</th>
-                          <th>Reason</th>
-                          <th className="align-right">Amount</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {detailLedger.map((entry) => (
-                          <tr key={entry.id}>
-                            <td>
-                              <span className={`ledger-type ledger-${entry.entryType}`}>
-                                {entry.entryType}
-                              </span>
-                            </td>
-                            <td>{new Date(entry.createdAt).toLocaleString()}</td>
-                            <td>
-                              {entry.orderId ? `Order #${entry.orderId}` : `Entry #${entry.id}`}
-                            </td>
-                            <td>{entry.reason || '—'}</td>
-                            <td
-                              className={`align-right amount-${entry.amount.amountPaisa >= 0 ? 'positive' : 'negative'}`}
-                            >
-                              {entry.amount.amountFormatted}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </TableWrap>
-                  ) : (
-                    <Empty
-                      title="No ledger activity this month"
-                      detail="Allocations, edits, orders and refunds will appear here."
-                    />
-                  )}
-                  <div className="card-heading">
-                    <div>
-                      <h3>Meal orders</h3>
-                    </div>
-                    <span className="record-count">{detailTransactions.length} orders</span>
-                  </div>
-                  {detailTransactions.length ? (
-                    <TableWrap>
-                      <thead>
-                        <tr>
-                          <th>Date</th>
-                          <th>Transaction ID</th>
-                          <th className="align-right">Amount</th>
-                          <th>Status</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {detailTransactions.map((txn) => (
-                          <tr key={txn.id}>
-                            <td>{txn.orderDate}</td>
-                            <td>
-                              <code>{txn.transactionId}</code>
-                            </td>
-                            <td className="align-right">{money(txn.amount.amountPaisa)}</td>
-                            <td>{txn.status.toLowerCase()}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </TableWrap>
-                  ) : (
-                    <Empty title="No orders this month" detail="Meal orders appear here." />
-                  )}
-                </Card>
-              )}
+              <dt>Owed from last month, taken off automatically</dt>
+              <dd>
+                <Amount value={row.carryForward} />
+              </dd>
             </>
           )}
+          <dt>Balance now</dt>
+          <dd>
+            <Amount value={row.remaining} />
+          </dd>
+          <dt>Balance after this</dt>
+          <dd>
+            <strong>
+              <Amount
+                value={{ amountMinor: row.remaining.amountMinor + signed, amountFormatted: '' }}
+              />
+            </strong>
+          </dd>
+        </dl>
+        {action.error && <Alert>{action.error}</Alert>}
+        <div className="modal-actions">
+          <Button type="button" variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant={allowNegative ? 'danger' : 'primary'} disabled={action.busy}>
+            {action.busy
+              ? 'Saving…'
+              : allowNegative
+                ? 'Yes, let the balance go below zero'
+                : wording.button}
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
 
-          {canView && requests.length > 0 && (
-            <Card>
-              <div className="card-heading">
-                <div>
-                  <h2>Budget requests</h2>
-                  <p>
-                    Teacher requests waiting for review. Approving a budget increase adds it to
-                    the teacher's current month; approving a debt allowance raises their personal
-                    debt limit.
-                  </p>
-                </div>
-                <Button variant="secondary" onClick={() => void loadRequests()}>
-                  ↻ Refresh
-                </Button>
-              </div>
-              <TableWrap>
-                <thead>
-                  <tr>
-                    <th>Teacher</th>
-                    <th>Type</th>
-                    <th className="align-right">Amount</th>
-                    <th>Reason</th>
-                    <th>Submitted</th>
-                    {canAdjust && <th className="align-right">Decision</th>}
-                  </tr>
-                </thead>
-                <tbody>
-                  {requests.map((request) => (
-                    <tr key={request.id}>
-                      <td>
-                        <strong>{request.teacher.fullName}</strong>
-                      </td>
-                      <td>
-                        {request.requestType === 'budget_increase'
-                          ? 'Budget increase'
-                          : 'Debt allowance'}
-                      </td>
-                      <td className="align-right">{request.amount.amountFormatted}</td>
-                      <td>{request.reason}</td>
-                      <td>{new Date(request.createdAt).toLocaleString()}</td>
-                      {canAdjust && (
-                        <td className="align-right">
-                          <span className="toolbar">
-                            <Button
-                              disabled={busy}
-                              onClick={() => void decideRequest(request.id, 'approved')}
-                            >
-                              ✓ Approve
-                            </Button>
-                            <Button
-                              variant="secondary"
-                              disabled={busy}
-                              onClick={() => void decideRequest(request.id, 'rejected')}
-                            >
-                              ✕ Reject
-                            </Button>
-                          </span>
-                        </td>
-                      )}
-                    </tr>
-                  ))}
-                </tbody>
-              </TableWrap>
-            </Card>
-          )}
+/** Give everyone who has nothing yet the same amount. */
+function AllocateRemaining({
+  token,
+  meta,
+  onSaved,
+}: {
+  token: string;
+  meta: MonthlyBudgetMeta;
+  onSaved: (message: string) => Promise<void>;
+}) {
+  const [taka, setTaka] = useState('');
+  const [confirming, setConfirming] = useState(false);
+  const action = useAction();
+  const amount = takaToMinor(taka);
 
-          {canAllocate && (
-            <Card>
-              <div className="card-heading">
-                <div>
-                  <h2>Allocate monthly budget</h2>
-                  <p>
-                    Creates the allocation for {formatMonthLabel(year, month)} in one transaction.
-                    Teachers already allocated this month can be edited from the table below.
-                  </p>
-                </div>
-              </div>
-              <form className="form-stack" onSubmit={(e) => void allocate(e)}>
-                <Field label="Teacher">
-                  <Select
-                    required
-                    value={allocateForm.teacherId}
-                    onChange={(e) =>
-                      setAllocateForm({ ...allocateForm, teacherId: e.target.value })
-                    }
-                  >
-                    <option value="">Select teacher</option>
-                    {teachers.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.fullName} · {t.email}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-                <Field label="Amount (৳)">
-                  <Input
-                    type="number"
-                    min="0.01"
-                    step="0.01"
-                    required
-                    value={allocateForm.amountTaka}
-                    onChange={(e) =>
-                      setAllocateForm({ ...allocateForm, amountTaka: e.target.value })
-                    }
-                    placeholder="1,200.00"
-                  />
-                </Field>
-                <Field label="Reason">
-                  <Input
-                    required
-                    maxLength={500}
-                    value={allocateForm.reason}
-                    onChange={(e) =>
-                      setAllocateForm({ ...allocateForm, reason: e.target.value })
-                    }
-                  />
-                </Field>
-                <Button type="submit" disabled={busy || !allocateForm.teacherId}>
-                  {busy ? 'Saving…' : 'Allocate budget'}
-                </Button>
-              </form>
-            </Card>
-          )}
+  async function allocate() {
+    let message = '';
+    const done = await action.run(async () => {
+      const { allocatedCount } = await api<{ allocatedCount: number }>(
+        '/staff/budgets/allocations/remaining',
+        { token, method: 'POST', body: { amountMinor: amount } },
+      );
+      message = `${money(amount!)} allocated to ${count(allocatedCount, 'teacher')}.`;
+      return message;
+    });
+    setConfirming(false);
+    if (done) await onSaved(message);
+  }
 
-          {canView && (
-            <Card>
-              <div className="card-heading">
-                <div>
-                  <h2>Teacher budgets — {formatMonthLabel(year, month)}</h2>
-                  <p>
-                    Remaining balance includes carry-forward from previous months. A negative
-                    remaining balance is shown in red and is deducted from next month's budget.
-                  </p>
-                </div>
-                <Button variant="secondary" onClick={() => void loadAll()}>
-                  ↻ Refresh
-                </Button>
-              </div>
-              {rows.length ? (
-                <TableWrap>
-                  <thead>
-                    <tr>
-                      <th>Teacher</th>
-                      <th>Allocated</th>
-                      <th>Carry-forward</th>
-                      <th>Spent</th>
-                      <th className="align-right">Remaining</th>
-                      {canAdjust && <th className="align-right">Actions</th>}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rows.map((row) => {
-                      const editing = canAdjust && editingId === row.teacher.id;
-                      return (
-                        <Fragment key={row.teacher.id}>
-                        <tr>
-                          <td>
-                            <strong>{row.teacher.fullName}</strong>
-                            <small className="table-subtitle">{row.teacher.email}</small>
-                          </td>
-                              <td>
-                                {moneyCell(row.allocated.amountPaisa) +
-                                  moneyCell(row.adjusted.amountPaisa) >
-                                0 ? (
-                                  <span>
-                                    {money(
-                                      moneyCell(row.allocated.amountPaisa) +
-                                        moneyCell(row.adjusted.amountPaisa),
-                                    )}
-                                  </span>
-                                ) : (
-                                  <span className="table-subtitle">Not allocated</span>
-                                )}
-                              </td>
-                              <td
-                                className={
-                                  row.carryForward.amountPaisa < 0 ? 'amount-negative' : ''
-                                }
-                              >
-                                {money(row.carryForward.amountPaisa)}
-                              </td>
-                              <td>{money(row.spent.amountPaisa)}</td>
-                              <td
-                                className={`align-right ${
-                                  row.remaining.amountPaisa < 0 ? 'amount-negative' : ''
-                                }`}
-                              >
-                                <strong>
-                                  {row.remaining.amountPaisa < 0
-                                    ? `−${money(Math.abs(row.remaining.amountPaisa))}`
-                                    : money(row.remaining.amountPaisa)}
-                                </strong>
-                              </td>
-                              {canAdjust && (
-                                <td className="align-right">
-                                  {editing ? (
-                                    <Button variant="ghost" onClick={cancelEdit}>
-                                      Cancel
-                                    </Button>
-                                  ) : (
-                                    <Button
-                                      variant="secondary"
-                                      onClick={() => startEdit(row.teacher.id)}
-                                    >
-                                      ✎ Edit budget
-                                    </Button>
-                                  )}
-                                </td>
-                              )}
-                            </tr>
-                            {editing ? (
-                              <tr className="budget-edit-row">
-                                <td colSpan={canAdjust ? 6 : 5}>
-                                  <form
-                                    className="budget-edit-form"
-                                    onSubmit={(e) => void saveEdit(e)}
-                                  >
-                                    <label>
-                                      <span className="budget-edit-label">Change (৳) — use − to decrease</span>
-                                      <Input
-                                        type="number"
-                                        step="0.01"
-                                        required
-                                        value={editForm.amountTaka}
-                                        onChange={(e) =>
-                                          setEditForm({ ...editForm, amountTaka: e.target.value })
-                                        }
-                                        placeholder="e.g. 200.00 or -150.00"
-                                        aria-label="Budget change in taka"
-                                      />
-                                    </label>
-                                    <label>
-                                      <span className="budget-edit-label">Reason</span>
-                                      <Input
-                                        required
-                                        maxLength={500}
-                                        value={editForm.reason}
-                                        onChange={(e) =>
-                                          setEditForm({ ...editForm, reason: e.target.value })
-                                        }
-                                        placeholder="Reason for the change"
-                                        aria-label="Reason"
-                                      />
-                                    </label>
-                                    <Button type="submit" disabled={busy}>
-                                      {busy ? 'Saving…' : 'Save'}
-                                    </Button>
-                                    <Button type="button" variant="ghost" onClick={cancelEdit}>
-                                      Cancel
-                                    </Button>
-                                  </form>
-                                </td>
-                              </tr>
-                            ) : null}
-                          </Fragment>
-                      );
-                    })}
-                  </tbody>
-                  <tfoot>
-                    <tr>
-                      <th>Total</th>
-                      <th>{money(totalAllocated)}</th>
-                      <th
-                        className={
-                          rows.reduce((s, r) => s + moneyCell(r.carryForward.amountPaisa), 0) < 0
-                            ? 'amount-negative'
-                            : ''
-                        }
-                      >
-                        {money(
-                          rows.reduce((s, r) => s + moneyCell(r.carryForward.amountPaisa), 0),
-                        )}
-                      </th>
-                      <th>{money(rows.reduce((s, r) => s + moneyCell(r.spent.amountPaisa), 0))}</th>
-                      <th className="align-right">{money(totalRemaining)}</th>
-                      {canAdjust && <th />}
-                    </tr>
-                  </tfoot>
-                </TableWrap>
-              ) : (
-                <Empty
-                  title="No teachers found"
-                  detail="Create teacher accounts to start planning monthly budgets."
-                />
-              )}
-            </Card>
-          )}
-
-          {canView && (
-            <Card>
-              <div className="card-heading">
-                <div>
-                  <h2>Order records — {formatMonthLabel(year, month)}</h2>
-                  <p>
-                    Every successfully completed meal order of this budget month, with date,
-                    amount and transaction id.
-                  </p>
-                </div>
-                <div className="toolbar">
-                  <Select
-                    value={transactionTeacher}
-                    onChange={(e) => setTransactionTeacher(e.target.value)}
-                    aria-label="Filter transactions by teacher"
-                  >
-                    <option value="">All teachers</option>
-                    {rows.map((row) => (
-                      <option key={row.teacher.id} value={row.teacher.id}>
-                        {row.teacher.fullName}
-                      </option>
-                    ))}
-                  </Select>
-                </div>
-              </div>
-              {transactions.length ? (
-                <TableWrap>
-                  <thead>
-                    <tr>
-                      <th>Date</th>
-                      <th>Teacher</th>
-                      <th>Transaction ID</th>
-                      <th className="align-right">Amount</th>
-                      <th>Status</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {transactions.map((txn) => (
-                      <tr key={txn.id}>
-                        <td>{txn.orderDate}</td>
-                        <td>{txn.teacher.fullName}</td>
-                        <td>
-                          <code>{txn.transactionId}</code>
-                        </td>
-                        <td className="align-right">{money(txn.amount.amountPaisa)}</td>
-                        <td>{txn.status.toLowerCase()}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                  <tfoot>
-                    <tr>
-                      <th colSpan={3}>Month total</th>
-                      <th className="align-right">
-                        {money(
-                          transactions.reduce(
-                            (sum, txn) => sum + moneyCell(txn.amount.amountPaisa),
-                            0,
-                          ),
-                        )}
-                      </th>
-                      <th />
-                    </tr>
-                  </tfoot>
-                </TableWrap>
-              ) : (
-                <Empty
-                  title="No completed orders this month"
-                  detail="Transactions appear here as teachers place and receive meals.
-                 "
-                />
-              )}
-            </Card>
-          )}
-        </>
+  return (
+    <Card className="card-due">
+      <div>
+        <h2>
+          No budget for {meta.month.label} yet: {count(meta.withoutAllocation, 'teacher')}
+        </h2>
+        <p>Give them all the same amount here, or allocate one by one below.</p>
+        {action.error && <Alert>{action.error}</Alert>}
+      </div>
+      <form
+        className="button-row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (amount) setConfirming(true);
+          else action.setError('Enter an amount in taka, up to 100,000.');
+        }}
+      >
+        <Input
+          aria-label="Amount per teacher in taka"
+          inputMode="decimal"
+          placeholder="৳ per teacher"
+          value={taka}
+          onChange={(e) => setTaka(e.target.value)}
+        />
+        <Button>Allocate to all</Button>
+      </form>
+      {confirming && (
+        <Modal title="Allocate to everyone remaining?" onClose={() => setConfirming(false)}>
+          <p>
+            {money(amount!)} each for {count(meta.withoutAllocation, 'teacher')},{' '}
+            {money(amount! * meta.withoutAllocation)} in total. Debt from last month is taken off
+            automatically.
+          </p>
+          <div className="modal-actions">
+            <Button variant="secondary" onClick={() => setConfirming(false)}>
+              Cancel
+            </Button>
+            <Button disabled={action.busy} onClick={() => void allocate()}>
+              {action.busy ? 'Saving…' : 'Allocate'}
+            </Button>
+          </div>
+        </Modal>
       )}
-    </>
+    </Card>
+  );
+}
+
+function PendingRequests({
+  token,
+  onSaved,
+}: {
+  token: string;
+  onSaved: (message: string) => Promise<void>;
+}) {
+  const requests = useLoad(
+    () => apiAll<BudgetRequest>('/staff/budget-requests?status=pending', 'perPage', { token }),
+    [token],
+  );
+  const action = useAction();
+
+  async function decide(request: BudgetRequest, decision: 'approved' | 'rejected') {
+    const message = `Request from ${request.teacher.fullName} ${decision}.`;
+    const done = await action.run(async () => {
+      await api(`/staff/budget-requests/${request.id}/decision`, {
+        token,
+        method: 'POST',
+        body: { decision },
+      });
+      return message;
+    });
+    await requests.reload();
+    if (done) await onSaved(message);
+  }
+
+  if (requests.error) return <Alert>{requests.error}</Alert>;
+  if (!requests.data?.length) return null;
+  return (
+    <Card className="card-requests">
+      <div className="card-heading">
+        <div>
+          <h2>Requests from teachers</h2>
+          <p>{count(requests.data.length, 'request')} waiting for your decision</p>
+        </div>
+      </div>
+      {action.error && <Alert>{action.error}</Alert>}
+      <TableWrap stack="wide">
+        <tbody>
+          {requests.data.map((request) => (
+            <tr key={request.id} className="row-open">
+              <td>
+                <Person name={request.teacher.fullName} detail={dhakaTime(request.createdAt)} />
+              </td>
+              <td className="cell-strong">
+                {request.requestType === 'budget_increase'
+                  ? `Add ${money(request.amount.amountMinor)} this month`
+                  : `Allow ${money(request.amount.amountMinor)} more debt`}
+              </td>
+              <td className="cell-text">{request.reason}</td>
+              <td>
+                <div className="button-row table-actions">
+                  <Button disabled={action.busy} onClick={() => void decide(request, 'approved')}>
+                    <Icon name="check" /> Approve
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    disabled={action.busy}
+                    onClick={() => void decide(request, 'rejected')}
+                  >
+                    Reject
+                  </Button>
+                </div>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </TableWrap>
+    </Card>
+  );
+}
+
+export const ENTRY_NAMES: Record<string, string> = {
+  allocation: 'Allocation',
+  topup: 'Cash added',
+  adjustment: 'Correction',
+  debit: 'Meal',
+  refund: 'Refund',
+};
+
+/** Everything booked for one teacher this month, and their personal debt limit. */
+function DetailsDialog({
+  token,
+  row,
+  month,
+  onReduce,
+  onClose,
+  onSaved,
+}: {
+  token: string;
+  row: MonthlyBudgetRow;
+  month: MonthlyBudgetMeta['month'];
+  onReduce: () => void;
+  onClose: () => void;
+  onSaved: (message: string) => Promise<void>;
+}) {
+  const teacher = row.teacher;
+  const ledger = useLoad(
+    () =>
+      apiAll<LedgerEntry>(
+        `/staff/budgets/ledger${queryString({ teacherId: teacher.id, year: month.year, month: month.month })}`,
+        'perPage',
+        { token },
+      ),
+    [token, teacher.id, month.year, month.month],
+  );
+  const [allowance, setAllowance] = useState(minorToTaka(row.debtAllowance.amountMinor));
+  const action = useAction();
+
+  async function saveAllowance(e: FormEvent) {
+    e.preventDefault();
+    const amountMinor = takaToMinor(allowance);
+    const message = `${teacher.fullName} may now owe up to ${money(amountMinor ?? 0)} by personal agreement.`;
+    const done = await action.run(async () => {
+      if (amountMinor === undefined) throw new Error('Enter an amount in taka, 0 for none.');
+      await api('/staff/budgets/debt-allowance', {
+        token,
+        method: 'PUT',
+        body: { teacherId: teacher.id, amountMinor },
+      });
+      return message;
+    });
+    if (done) await onSaved(message);
+  }
+
+  return (
+    <Modal wide title={teacher.fullName} onClose={onClose}>
+      <p>
+        {month.label} · balance <Amount value={row.remaining} />
+      </p>
+      {ledger.error && <Alert>{ledger.error}</Alert>}
+      {ledger.data?.length === 0 && <Empty title={`Nothing booked in ${month.label} yet`} />}
+      {!ledger.data && ledger.loading && <Loading />}
+      {ledger.data && ledger.data.length > 0 && (
+        <TableWrap>
+          <tbody>
+            {ledger.data.map((entry) => (
+              <tr key={entry.id}>
+                <td>{dhakaTime(entry.createdAt)}</td>
+                <td>
+                  <strong>{ENTRY_NAMES[entry.entryType] ?? entry.entryType}</strong>
+                </td>
+                <td className="cell-text">{entry.reason ?? `Order #${entry.orderId}`}</td>
+                <td
+                  className={`align-right${entry.amount.amountMinor > 0 ? ' amount-positive' : ''}`}
+                >
+                  {entry.amount.amountMinor > 0 && '+'}
+                  {money(entry.amount.amountMinor)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </TableWrap>
+      )}
+      {action.error && <Alert>{action.error}</Alert>}
+      <form className="details-footer" onSubmit={(e) => void saveAllowance(e)}>
+        <Field
+          label="Personal debt limit (৳)"
+          hint="On top of the policy settings, for this teacher only. 0 for none."
+        >
+          <Input
+            inputMode="decimal"
+            value={allowance}
+            onChange={(e) => setAllowance(e.target.value)}
+          />
+        </Field>
+        <Button variant="secondary" disabled={action.busy}>
+          Save limit
+        </Button>
+        <Button type="button" variant="danger" onClick={onReduce}>
+          Take money off
+        </Button>
+      </form>
+    </Modal>
   );
 }

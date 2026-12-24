@@ -1,414 +1,518 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { api, asMessage, hasPermission } from '../../api';
+import { useMemo, useState, type FormEvent } from 'react';
+import { api } from '../../api';
+import { useAction, useLoad } from '../../hooks';
+import { Icon } from '../../icons';
 import type { Role, User } from '../../types';
 import {
   Alert,
   Button,
   Card,
+  DialogButtons,
   Empty,
   Field,
   Input,
   Loading,
+  Modal,
   PageHeader,
+  Person,
+  RowMenu,
+  SearchInput,
   Select,
   StatusPill,
   TableWrap,
+  Tabs,
+  useSort,
 } from '../../ui';
 
-/** Admin page — user accounts, roles and activation state. */
+/** Admin page: who has an account, in which role, and whether it is active. */
+
+const ROLE_NAMES: Record<Role, string> = {
+  TEACHER: 'Teacher',
+  STAFF: 'Staff',
+  ADMIN: 'Administrator',
+};
+
+const ROLE_GROUPS: Record<Role, string> = {
+  TEACHER: 'Teachers',
+  STAFF: 'Staff',
+  ADMIN: 'Administrators',
+};
+
+type Dialog =
+  { kind: 'create' } | { kind: 'edit' | 'password' | 'delete' | 'deactivate'; user: User };
+
+/** Names are compared the way a person reads them. */
+function sameName(a: string, b: string): boolean {
+  const plain = (name: string) => name.trim().replace(/\s+/g, ' ').toLowerCase();
+  return plain(a) === plain(b);
+}
 
 export function AdminUsers({ token, sessionUser }: { token: string; sessionUser: User }) {
-  const [users, setUsers] = useState<User[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
+  const {
+    data: users,
+    error,
+    loading,
+    reload,
+  } = useLoad(() => api<User[]>('/staff/users', { token }), [token]);
   const [search, setSearch] = useState('');
-  const [roleFilter, setRoleFilter] = useState<'ALL' | 'TEACHER' | 'STAFF' | 'ADMIN'>('ALL');
-  const [editUser, setEditUser] = useState<User | null>(null);
-  const [editFullName, setEditFullName] = useState('');
-  const [editEmail, setEditEmail] = useState('');
-  const [editActive, setEditActive] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [createOpen, setCreateOpen] = useState(false);
-  const [createForm, setCreateForm] = useState({
-    fullName: '',
-    email: '',
-    password: '',
-    role: 'TEACHER' as Role,
-  });
-  const canCreate = hasPermission(sessionUser.role, sessionUser.permissions, 'users:create');
-  const canManage = hasPermission(sessionUser.role, sessionUser.permissions, 'users:manage');
-  async function load() {
-    setLoading(true);
-    setError('');
-    setUsers([]);
-    try {
-      setUsers(await api<User[]>('/staff/users', { token }));
-    } catch (e) {
-      setError(asMessage(e));
-    } finally {
-      setLoading(false);
-    }
-  }
-  useEffect(() => {
-    if (canManage) void load();
-    else setLoading(false);
-  }, [token, canManage]);
+  const [role, setRole] = useState<Role | ''>('');
+  const [dialog, setDialog] = useState<Dialog>();
+  const action = useAction();
+
   const shown = useMemo(
     () =>
-      users.filter((u) => {
-        if (roleFilter !== 'ALL' && u.role !== roleFilter) return false;
-        return `${u.fullName} ${u.email} ${u.role}`.toLowerCase().includes(search.toLowerCase());
-      }),
-    [users, search, roleFilter],
+      (users ?? []).filter(
+        (user) =>
+          (!role || user.role === role) &&
+          `${user.fullName} ${user.email} ${user.designation ?? ''}`
+            .toLowerCase()
+            .includes(search.trim().toLowerCase()),
+      ),
+    [users, search, role],
   );
-  function beginEdit(user: User) {
-    setEditUser(user);
-    setEditFullName(user.fullName);
-    setEditEmail(user.email);
-    setEditActive(user.isActive);
-    setError('');
+
+  const { sorted, heading } = useSort(
+    shown,
+    {
+      name: (user) => user.fullName,
+      role: (user) => user.role,
+      status: (user) => (user.isActive ? 'active' : 'inactive'),
+      created: (user) => user.createdAt,
+    },
+    { by: 'name' },
+  );
+
+  function open(next: Dialog) {
+    action.setError('');
+    action.setSuccess('');
+    setDialog(next);
   }
-  async function saveUser() {
-    if (!editUser) return;
-    setBusy(true);
-    setError('');
-    setSuccess('');
-    try {
-      await api(`/staff/users/${editUser.id}`, {
-        token,
-        method: 'PATCH',
-        body: {
-          fullName: editFullName.trim(),
-          email: editEmail.trim(),
-          isActive: editActive,
-        },
-      });
-      setSuccess(
-        `Saved changes for ${editFullName.trim()}. Their existing sessions were revoked by the server.`,
-      );
-      setEditUser(null);
-      await load();
-    } catch (e) {
-      setError(asMessage(e));
-    } finally {
-      setBusy(false);
-    }
+
+  /** Make a change, show it in the list, and close the dialog if it worked. */
+  async function change(work: () => Promise<string>) {
+    const done = await action.run(async () => {
+      const message = await work();
+      await reload();
+      return message;
+    });
+    if (done) setDialog(undefined);
   }
-  async function deleteUserAccount(user: User) {
-    if (!window.confirm(`Are you sure you want to permanently delete ${user.fullName} (${user.email})?`)) {
-      return;
-    }
-    setError('');
-    setSuccess('');
-    try {
-      await api(`/staff/users/${user.id}`, { token, method: 'DELETE' });
-      setSuccess(`Account for ${user.fullName} was permanently deleted.`);
-      await load();
-    } catch (e) {
-      setError(asMessage(e));
-    }
-  }
-  async function createUser(e: FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setError('');
-    setSuccess('');
-    try {
-      const role = sessionUser.role === 'ADMIN' ? createForm.role : 'TEACHER';
-      await api<User>('/auth/register', {
-        token,
-        method: 'POST',
-        body: {
-          fullName: createForm.fullName.trim(),
-          email: createForm.email.trim(),
-          password: createForm.password,
-          role,
-        },
-      });
-      setSuccess(
-        `Created account for ${createForm.fullName}. Share credentials securely and require the teacher to change the password.`,
-      );
-      setCreateOpen(false);
-      setCreateForm({ fullName: '', email: '', password: '', role: 'TEACHER' });
-      if (canManage) await load();
-    } catch (e) {
-      setError(asMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-  async function quickToggle(user: User) {
-    try {
-      await api(`/staff/users/${user.id}`, {
-        token,
-        method: 'PATCH',
-        body: { isActive: !user.isActive },
-      });
-      setSuccess(`${user.fullName} account ${user.isActive ? 'deactivated' : 'activated'}.`);
-      await load();
-    } catch (e) {
-      setError(asMessage(e));
-    }
-  }
+
+  const patch = (user: User, body: object, message: string) =>
+    change(async () => {
+      await api(`/staff/users/${user.id}`, { token, method: 'PATCH', body });
+      return message;
+    });
+
   return (
     <>
       <PageHeader
-        eyebrow="ACCOUNT ADMINISTRATION"
-        title="User management"
-        description="Manage teacher, staff and administrator accounts. Access is role-based: admins do everything, staff run operations, teachers manage their own meals."
+        title="Users & access"
+        description="An email address belongs to one account, and an account has one role."
         action={
-          canCreate ? (
-            <Button onClick={() => setCreateOpen((open) => !open)}>＋ Create account</Button>
-          ) : undefined
+          <Button onClick={() => open({ kind: 'create' })}>
+            <Icon name="plus" /> Create account
+          </Button>
         }
       />
       {error && <Alert>{error}</Alert>}
-      {success && (
-        <Alert tone="success" onClose={() => setSuccess('')}>
-          {success}
+      {action.error && !dialog && <Alert>{action.error}</Alert>}
+      {action.success && (
+        <Alert tone="success" onClose={() => action.setSuccess('')}>
+          {action.success}
         </Alert>
       )}
-      {!canManage ? (
-        <Alert tone="info">
-          User management is restricted to administrator accounts.
-        </Alert>
-      ) : (
-        <Card>
-          <div className="toolbar" style={{ flexWrap: 'wrap', gap: '0.75rem', alignItems: 'center' }}>
-            <div>
-              <h2>Account directory</h2>
-              <p>{users.length} users from the database</p>
-            </div>
-            <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', marginLeft: 'auto' }}>
-              <span className="field-label" style={{ margin: 0, fontWeight: 600 }}>Filter:</span>
-              <Select
-                value={roleFilter}
-                onChange={(e) => setRoleFilter(e.target.value as 'ALL' | 'TEACHER' | 'STAFF' | 'ADMIN')}
-                aria-label="Filter users by role"
-              >
-                <option value="ALL">All roles</option>
-                <option value="TEACHER">Teachers only</option>
-                <option value="STAFF">Staff only</option>
-                <option value="ADMIN">Admins only</option>
-              </Select>
-              <Input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search name, email or role…"
-                aria-label="Search users"
-              />
-            </div>
-          </div>
-          {loading ? (
-            <Loading />
-          ) : shown.length ? (
-            <TableWrap>
-              <thead>
-                <tr>
-                  <th>Account</th>
-                  <th>Role</th>
-                  <th>Status</th>
-                  <th>Created</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody>
-                {shown.map((u) => (
-                  <tr key={u.id}>
-                    <td>
-                      <div className="user-table-cell">
-                        <span className="avatar-small">{u.fullName.slice(0, 1).toUpperCase()}</span>
-                        <span>
-                          <strong>{u.fullName}</strong>
-                          <small className="table-subtitle">
-                            {u.email} · ID {u.id}
-                          </small>
-                        </span>
-                      </div>
-                    </td>
-                    <td>
-                      <span className={`role-tag role-${u.role.toLowerCase()}`}>{u.role}</span>
-                    </td>
-                    <td>
-                      <StatusPill status={u.isActive ? 'ACTIVE' : 'INACTIVE'} />
-                    </td>
-                    <td>{new Date(u.createdAt).toLocaleDateString()}</td>
-                    <td>
-                      <div className="button-row table-actions">
-                        {u.id !== sessionUser.id &&
-                          canManage &&
-                          (sessionUser.role === 'ADMIN' || u.role === 'TEACHER') && (
+      <Card>
+        <div className="toolbar">
+          <Tabs
+            label="Role"
+            value={role}
+            onChange={setRole}
+            options={[
+              { value: '', label: 'Everybody', count: users?.length },
+              ...(Object.keys(ROLE_NAMES) as Role[]).map((value) => ({
+                value,
+                label: ROLE_GROUPS[value],
+                count: users?.filter((user) => user.role === value).length,
+              })),
+            ]}
+          />
+          <SearchInput
+            label="Search accounts"
+            placeholder="Name or email"
+            value={search}
+            onChange={setSearch}
+          />
+        </div>
+        {!users ? (
+          loading && <Loading />
+        ) : shown.length === 0 ? (
+          <Empty icon="search" title="No accounts match" />
+        ) : (
+          <TableWrap stack>
+            <thead>
+              <tr>
+                {heading('name', 'Name')}
+                {heading('role', 'Role')}
+                {heading('status', 'Status')}
+                {heading('created', 'Created', true)}
+                <th>
+                  <span className="sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {sorted.map((user) => (
+                <tr key={user.id} className={user.isActive ? undefined : 'row-off'}>
+                  <td>
+                    <Person
+                      name={user.fullName}
+                      note={user.id === sessionUser.id && '(you)'}
+                      detail={
+                        <>
+                          {user.designation && (
                             <>
-                              <Button variant="ghost" onClick={() => beginEdit(u)}>
-                                Edit
-                              </Button>
-                              <Button variant="secondary" onClick={() => void quickToggle(u)}>
-                                {u.isActive ? 'Deactivate' : 'Activate'}
-                              </Button>
-                              {sessionUser.role === 'ADMIN' && (
-                                <Button
-                                  variant="ghost"
-                                  style={{ color: '#b91c1c' }}
-                                  onClick={() => void deleteUserAccount(u)}
-                                >
-                                  Delete
-                                </Button>
-                              )}
+                              {user.designation}
+                              <br />
                             </>
                           )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </TableWrap>
-          ) : (
-            <Empty title="No users match this filter or search" />
-          )}
-        </Card>
+                          {user.email}
+                        </>
+                      }
+                    />
+                  </td>
+                  <td data-label="Role">{ROLE_NAMES[user.role]}</td>
+                  <td>
+                    <StatusPill status={user.isActive ? 'ACTIVE' : 'INACTIVE'} />
+                    {user.mustChangePassword && (
+                      <small className="table-subtitle">Has not chosen a password yet</small>
+                    )}
+                  </td>
+                  <td className="align-right" data-label="Created">
+                    {new Date(user.createdAt).toLocaleDateString('en-GB')}
+                  </td>
+                  <td>
+                    <div className="button-row table-actions">
+                      <Button variant="secondary" onClick={() => open({ kind: 'edit', user })}>
+                        Edit
+                      </Button>
+                      {user.id !== sessionUser.id && (
+                        <RowMenu
+                          label={`More for ${user.fullName}`}
+                          items={[
+                            {
+                              label: 'Reset password',
+                              onSelect: () => open({ kind: 'password', user }),
+                            },
+                            {
+                              label: user.isActive ? 'Deactivate' : 'Activate',
+                              onSelect: () =>
+                                user.isActive
+                                  ? open({ kind: 'deactivate', user })
+                                  : void patch(
+                                      user,
+                                      { isActive: true },
+                                      `${user.fullName} can sign in again.`,
+                                    ),
+                            },
+                            {
+                              label: 'Delete',
+                              danger: true,
+                              onSelect: () => open({ kind: 'delete', user }),
+                            },
+                          ]}
+                        />
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </TableWrap>
+        )}
+      </Card>
+
+      {dialog?.kind === 'create' && (
+        <Modal title="Create an account" onClose={() => setDialog(undefined)}>
+          <CreateForm
+            users={users ?? []}
+            busy={action.busy}
+            error={action.error}
+            onCancel={() => setDialog(undefined)}
+            onSave={(form) =>
+              change(async () => {
+                await api('/auth/register', { token, method: 'POST', body: form });
+                return `Account created for ${form.fullName}. Give them the password; they will be asked to choose their own when they first sign in.`;
+              })
+            }
+          />
+        </Modal>
       )}
-      {createOpen && (
-        <div className="modal-backdrop">
-          <div
-            className="modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="create-user-heading"
-          >
-            <div className="modal-header">
-              <h2 id="create-user-heading">Create an account</h2>
-              <button
-                className="icon-button"
-                onClick={() => setCreateOpen(false)}
-                aria-label="Close"
-              >
-                ×
-              </button>
-            </div>
-            <form className="form-stack" onSubmit={(e) => void createUser(e)}>
-              <Field label="Full name">
-                <Input
-                  required
-                  maxLength={200}
-                  value={createForm.fullName}
-                  onChange={(e) => setCreateForm({ ...createForm, fullName: e.target.value })}
-                />
-              </Field>
-              <Field label="University email">
-                <Input
-                  required
-                  type="email"
-                  value={createForm.email}
-                  onChange={(e) => setCreateForm({ ...createForm, email: e.target.value })}
-                />
-              </Field>
-              <Field label="Temporary password" hint="At least 12 characters; keep it private.">
-                <Input
-                  required
-                  minLength={12}
-                  maxLength={72}
-                  type="password"
-                  value={createForm.password}
-                  onChange={(e) => setCreateForm({ ...createForm, password: e.target.value })}
-                />
-              </Field>
-              {sessionUser.role === 'ADMIN' && (
-                <>
-                  <Field label="Role">
-                    <Select
-                      value={createForm.role}
-                      onChange={(e) => setCreateForm({ ...createForm, role: e.target.value as Role })}
-                    >
-                      <option value="TEACHER">Teacher</option>
-                      <option value="STAFF">Staff</option>
-                      <option value="ADMIN">Administrator</option>
-                    </Select>
-                  </Field>
-                  {createForm.role === 'ADMIN' && (
-                    <p className="field-hint">
-                      You are signed in as an administrator, so no admin key is needed here. The
-                      admin key is only required on the public registration page.
-                    </p>
-                  )}
-                </>
-              )}
-              <div className="modal-actions">
-                <Button type="button" variant="secondary" onClick={() => setCreateOpen(false)}>
-                  Cancel
-                </Button>
-                <Button type="submit" disabled={busy}>
-                  {busy ? 'Creating…' : 'Create account'}
-                </Button>
-              </div>
-            </form>
-          </div>
-        </div>
+      {dialog?.kind === 'edit' && (
+        <Modal
+          title={`Edit ${ROLE_NAMES[dialog.user.role].toLowerCase()} account`}
+          onClose={() => setDialog(undefined)}
+        >
+          <EditForm
+            user={dialog.user}
+            busy={action.busy}
+            error={action.error}
+            onCancel={() => setDialog(undefined)}
+            onSave={(form) => patch(dialog.user, form, `Saved changes to ${form.fullName}.`)}
+          />
+        </Modal>
       )}
-      {editUser && (
-        <div className="modal-backdrop">
-          <div
-            className="modal modal-wide"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="edit-user-heading"
-          >
-            <div className="modal-header">
-              <h2 id="edit-user-heading">Edit User Account</h2>
-              <button className="icon-button" onClick={() => setEditUser(null)} aria-label="Close">
-                ×
-              </button>
-            </div>
-            <p>
-              Account ID #{editUser.id} · {editUser.role}
-            </p>
-            <form
-              className="form-stack"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void saveUser();
-              }}
-            >
-              <Field label="Full name">
-                <Input
-                  required
-                  maxLength={200}
-                  value={editFullName}
-                  onChange={(e) => setEditFullName(e.target.value)}
-                  placeholder="Full name"
-                />
-              </Field>
-              <Field label="University email">
-                <Input
-                  required
-                  type="email"
-                  maxLength={254}
-                  value={editEmail}
-                  onChange={(e) => setEditEmail(e.target.value)}
-                  placeholder="Email"
-                />
-              </Field>
-              <label className="check-line">
-                <input
-                  type="checkbox"
-                  checked={editActive}
-                  onChange={(e) => setEditActive(e.target.checked)}
-                />{' '}
-                Account is active
-              </label>
-              <div className="modal-actions">
-                <Button type="button" variant="secondary" onClick={() => setEditUser(null)}>
-                  Cancel
-                </Button>
-                <Button type="submit" disabled={busy}>
-                  {busy ? 'Saving…' : 'Save account'}
-                </Button>
-              </div>
-            </form>
-          </div>
-        </div>
+      {dialog?.kind === 'password' && (
+        <Modal title="Reset password" onClose={() => setDialog(undefined)}>
+          <PasswordForm
+            user={dialog.user}
+            busy={action.busy}
+            error={action.error}
+            onCancel={() => setDialog(undefined)}
+            onSave={(password) =>
+              change(async () => {
+                await api(`/staff/users/${dialog.user.id}/password`, {
+                  token,
+                  method: 'POST',
+                  body: { password },
+                });
+                return `${dialog.user.fullName} has a new temporary password and must replace it at the next sign-in.`;
+              })
+            }
+          />
+        </Modal>
+      )}
+      {dialog?.kind === 'deactivate' && (
+        <Modal title={`Deactivate ${dialog.user.fullName}?`} onClose={() => setDialog(undefined)}>
+          <p>
+            They are signed out at once and cannot sign in until you activate the account again.
+            Their orders, balance and history are kept.
+            {dialog.user.role === 'STAFF' &&
+              ' If they are on the delivery routine, give their days to somebody else.'}
+          </p>
+          <DialogButtons
+            error={action.error}
+            busy={action.busy}
+            danger
+            label="Deactivate"
+            onCancel={() => setDialog(undefined)}
+            onConfirm={() =>
+              void patch(
+                dialog.user,
+                { isActive: false },
+                `${dialog.user.fullName} can no longer sign in.`,
+              )
+            }
+          />
+        </Modal>
+      )}
+      {dialog?.kind === 'delete' && (
+        <Modal title={`Delete ${dialog.user.fullName}?`} onClose={() => setDialog(undefined)}>
+          <p>
+            {dialog.user.email} is removed for good. This only works for an account that has never
+            been used; one with orders, budget or other records can be deactivated instead.
+          </p>
+          <DialogButtons
+            error={action.error}
+            busy={action.busy}
+            danger
+            label="Delete account"
+            onCancel={() => setDialog(undefined)}
+            onConfirm={() =>
+              void change(async () => {
+                await api(`/staff/users/${dialog.user.id}`, { token, method: 'DELETE' });
+                return `The account of ${dialog.user.fullName} was deleted.`;
+              })
+            }
+          />
+        </Modal>
       )}
     </>
   );
 }
 
+interface FormProps<T> {
+  busy: boolean;
+  error: string;
+  onCancel: () => void;
+  onSave: (value: T) => Promise<void>;
+}
+
+function CreateForm({
+  users,
+  busy,
+  error,
+  onCancel,
+  onSave,
+}: FormProps<{ fullName: string; email: string; password: string; role: Role }> & {
+  users: User[];
+}) {
+  const [form, setForm] = useState({
+    fullName: '',
+    email: '',
+    password: '',
+    role: 'TEACHER' as Role,
+  });
+  const namesakes = users.filter((user) => sameName(user.fullName, form.fullName));
+  const taken = users.find((user) => user.email === form.email.trim().toLowerCase());
+
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    void onSave({ ...form, fullName: form.fullName.trim(), email: form.email.trim() });
+  }
+
+  return (
+    <form className="form-stack" onSubmit={submit}>
+      <Field label="Role">
+        <Select
+          value={form.role}
+          onChange={(e) => setForm({ ...form, role: e.target.value as Role })}
+        >
+          {(Object.keys(ROLE_NAMES) as Role[]).map((role) => (
+            <option key={role} value={role}>
+              {ROLE_NAMES[role]}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      <Field label="Full name">
+        <Input
+          required
+          maxLength={200}
+          value={form.fullName}
+          onChange={(e) => setForm({ ...form, fullName: e.target.value })}
+        />
+      </Field>
+      {namesakes.length > 0 && !taken && (
+        <Alert tone="info">
+          There is already an account with this name:{' '}
+          {namesakes
+            .map((user) => `${user.email} (${ROLE_NAMES[user.role].toLowerCase()})`)
+            .join(', ')}
+          . Continue only if this is a different person.
+        </Alert>
+      )}
+      <Field label="Email">
+        <Input
+          required
+          type="email"
+          maxLength={254}
+          value={form.email}
+          onChange={(e) => setForm({ ...form, email: e.target.value })}
+        />
+      </Field>
+      {taken && (
+        <Alert>
+          This address belongs to {taken.fullName} ({ROLE_NAMES[taken.role].toLowerCase()}
+          {taken.isActive ? '' : ', inactive'}). One address cannot have two accounts.
+        </Alert>
+      )}
+      <Field
+        label="Temporary password"
+        hint="At least 12 characters. They must choose their own when they first sign in."
+      >
+        <Input
+          required
+          minLength={12}
+          maxLength={72}
+          autoComplete="off"
+          value={form.password}
+          onChange={(e) => setForm({ ...form, password: e.target.value })}
+        />
+      </Field>
+      <DialogButtons
+        error={error}
+        busy={busy}
+        blocked={Boolean(taken)}
+        label="Create account"
+        onCancel={onCancel}
+      />
+    </form>
+  );
+}
+
+function EditForm({
+  user,
+  busy,
+  error,
+  onCancel,
+  onSave,
+}: FormProps<{ fullName: string; email: string; designation: string | null }> & { user: User }) {
+  const [form, setForm] = useState({
+    fullName: user.fullName,
+    email: user.email,
+    designation: user.designation ?? '',
+  });
+
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    void onSave({
+      fullName: form.fullName.trim(),
+      email: form.email.trim(),
+      designation: form.designation.trim() || null,
+    });
+  }
+
+  return (
+    <form className="form-stack" onSubmit={submit}>
+      <Field label="Full name">
+        <Input
+          required
+          maxLength={200}
+          value={form.fullName}
+          onChange={(e) => setForm({ ...form, fullName: e.target.value })}
+        />
+      </Field>
+      <Field label="Designation (optional)">
+        <Input
+          maxLength={200}
+          placeholder="e.g. Associate Professor"
+          value={form.designation}
+          onChange={(e) => setForm({ ...form, designation: e.target.value })}
+        />
+      </Field>
+      <Field label="Email" hint="They sign in with this address from now on.">
+        <Input
+          required
+          type="email"
+          maxLength={254}
+          value={form.email}
+          onChange={(e) => setForm({ ...form, email: e.target.value })}
+        />
+      </Field>
+      <p className="field-hint">
+        The role cannot be changed. For another role, create a second account with its own address.
+      </p>
+      <DialogButtons error={error} busy={busy} label="Save changes" onCancel={onCancel} />
+    </form>
+  );
+}
+
+function PasswordForm({ user, busy, error, onCancel, onSave }: FormProps<string> & { user: User }) {
+  const [password, setPassword] = useState('');
+  return (
+    <form
+      className="form-stack"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void onSave(password);
+      }}
+    >
+      <p>
+        {user.fullName} is signed out everywhere and must replace this password when they next sign
+        in.
+      </p>
+      <Field label="Temporary password" hint="At least 12 characters.">
+        <Input
+          required
+          minLength={12}
+          maxLength={72}
+          autoComplete="off"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+        />
+      </Field>
+      <DialogButtons error={error} busy={busy} label="Set password" onCancel={onCancel} />
+    </form>
+  );
+}

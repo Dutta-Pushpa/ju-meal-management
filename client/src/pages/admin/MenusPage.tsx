@@ -1,17 +1,27 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { api, asMessage } from '../../api';
+import { count, money } from '../../format';
+import { Icon } from '../../icons';
 import type { Location, MenuItem } from '../../types';
 import {
   Alert,
   Button,
   Card,
+  DialogButtons,
   Empty,
   Field,
   Input,
   Loading,
+  Modal,
   PageHeader,
+  Pill,
+  RowMenu,
+  SearchInput,
   Select,
+  StatusPill,
+  TableWrap,
   Textarea,
+  useSort,
 } from '../../ui';
 
 /** Admin page — create and manage menu items for every vendor. */
@@ -24,7 +34,10 @@ export function AdminMenus({ token }: { token: string }) {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [editId, setEditId] = useState<number | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
+  const [removing, setRemoving] = useState<MenuItem>();
   const [locationFilter, setLocationFilter] = useState('ALL');
+  const [search, setSearch] = useState('');
   const [form, setForm] = useState({
     foodLocationId: '',
     name: '',
@@ -47,7 +60,7 @@ export function AdminMenus({ token }: { token: string }) {
       setItems(menuData);
       setLocations(locationData);
       if (!form.foodLocationId && locationData[0])
-        setForm((f) => ({ ...f, foodLocationId: String(locationData[0]!.id) }));
+        setForm((f) => ({ ...f, foodLocationId: String(locationData[0].id) }));
     } catch (e) {
       setError(asMessage(e));
     } finally {
@@ -60,9 +73,27 @@ export function AdminMenus({ token }: { token: string }) {
   const shown = useMemo(
     () =>
       items.filter(
-        (item) => locationFilter === 'ALL' || String(item.foodLocationId) === locationFilter,
+        (item) =>
+          (locationFilter === 'ALL' || String(item.foodLocationId) === locationFilter) &&
+          `${item.name} ${item.category ?? ''} ${item.description ?? ''}`
+            .toLowerCase()
+            .includes(search.trim().toLowerCase()),
       ),
-    [items, locationFilter],
+    [items, locationFilter, search],
+  );
+  const locationName = (item: MenuItem) =>
+    item.location?.name ??
+    locations.find((location) => location.id === item.foodLocationId)?.name ??
+    `Location ${item.foodLocationId}`;
+  const { sorted, heading } = useSort(
+    shown,
+    {
+      name: (item) => item.name,
+      location: (item) => `${locationName(item)} ${item.name}`,
+      category: (item) => `${item.category ?? ''} ${item.name}`,
+      price: (item) => item.price.amountMinor,
+    },
+    { by: 'location' },
   );
   function beginEdit(item: MenuItem) {
     setEditId(item.id);
@@ -71,14 +102,25 @@ export function AdminMenus({ token }: { token: string }) {
       name: item.name,
       description: item.description ?? '',
       category: item.category ?? '',
-      priceTaka: (item.price.amountPaisa / 100).toFixed(2),
+      priceTaka: (item.price.amountMinor / 100).toFixed(2),
       isAvailable: item.isAvailable,
       isActive: item.isActive ?? true,
     });
+    setError('');
     setSuccess('');
+    setFormOpen(true);
+  }
+  function beginAdd() {
+    resetForm();
+    setError('');
+    setSuccess('');
+    setFormOpen(true);
   }
   function resetForm() {
-    const first = locations[0]?.id;
+    // A new dish most likely belongs to the location that is being looked at.
+    const active = locations.filter((location) => location.isActive);
+    const first = (active.find(({ id }) => String(id) === locationFilter) ?? active[0])?.id;
+    setFormOpen(false);
     setEditId(null);
     setForm({
       foodLocationId: first ? String(first) : '',
@@ -106,14 +148,14 @@ export function AdminMenus({ token }: { token: string }) {
         name: form.name.trim(),
         description: form.description.trim() || null,
         category: form.category.trim() || null,
-        pricePaisa: Math.round(taka * 100),
+        priceMinor: Math.round(taka * 100),
         isAvailable: form.isAvailable,
         ...(editId ? { isActive: form.isActive } : {}),
       };
       if (editId)
         await api<MenuItem>(`/staff/menu-items/${editId}`, { token, method: 'PATCH', body });
       else await api<MenuItem>('/staff/menu-items', { token, method: 'POST', body });
-      setSuccess(editId ? 'Menu item updated.' : 'Menu item created.');
+      setSuccess(editId ? 'Dish updated.' : 'Dish added.');
       resetForm();
       await load();
     } catch (e) {
@@ -138,37 +180,148 @@ export function AdminMenus({ token }: { token: string }) {
     }
   }
   async function deactivate(item: MenuItem) {
-    if (!window.confirm(`Deactivate “${item.name}”? Existing orders will keep their snapshots.`))
-      return;
+    setError('');
+    setBusy(true);
     try {
       await api(`/staff/menu-items/${item.id}`, { token, method: 'DELETE' });
+      setRemoving(undefined);
       setSuccess(`${item.name} deactivated.`);
       await load();
     } catch (e) {
       setError(asMessage(e));
+    } finally {
+      setBusy(false);
     }
   }
   return (
     <>
       <PageHeader
-        eyebrow="CATALOGUE MANAGEMENT"
         title="Menus & prices"
-        description="Maintain menu availability, descriptions and prices. Existing orders retain their historical item snapshots."
+        description="What teachers can order at each location. A new price only counts for new orders."
+        action={
+          <Button onClick={beginAdd} disabled={!locations.some((location) => location.isActive)}>
+            <Icon name="plus" /> Add a dish
+          </Button>
+        }
       />
-      {error && <Alert>{error}</Alert>}
+      {error && !formOpen && !removing && <Alert>{error}</Alert>}
       {success && (
         <Alert tone="success" onClose={() => setSuccess('')}>
           {success}
         </Alert>
       )}
-      <div className="content-grid admin-form-grid">
-        <Card>
-          <div className="card-heading">
-            <div>
-              <h2>{editId ? 'Edit menu item' : 'Create menu item'}</h2>
-              <p>Prices are sent to the API in integer paisa.</p>
-            </div>
+      <Card>
+        <div className="toolbar">
+          <h2>{loading ? 'Dishes' : count(shown.length, 'dish', 'dishes')}</h2>
+          <div className="button-row">
+            <Select
+              aria-label="Food location"
+              value={locationFilter}
+              onChange={(e) => setLocationFilter(e.target.value)}
+            >
+              <option value="ALL">All locations</option>
+              {locations.map((l) => (
+                <option value={l.id} key={l.id}>
+                  {l.name}
+                </option>
+              ))}
+            </Select>
+            <SearchInput
+              label="Search dishes"
+              placeholder="Search dish"
+              value={search}
+              onChange={setSearch}
+            />
           </div>
+        </div>
+        {loading ? (
+          <Loading />
+        ) : shown.length ? (
+          <TableWrap stack="wide">
+            <thead>
+              <tr>
+                {heading('name', 'Dish')}
+                {heading('location', 'Location')}
+                {heading('category', 'Category')}
+                {heading('price', 'Price', true)}
+                <th>Status</th>
+                <th>
+                  <span className="sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {sorted.map((item) => (
+                <tr key={item.id} className={item.isActive === false ? 'row-off' : undefined}>
+                  <td className="cell-text">
+                    <strong>{item.name}</strong>
+                    {item.description && (
+                      <small className="table-subtitle">{item.description}</small>
+                    )}
+                  </td>
+                  <td data-label="Location">{locationName(item)}</td>
+                  <td data-label="Category">{item.category || '—'}</td>
+                  <td className="align-right cell-strong" data-label="Price">
+                    {money(item.price.amountMinor)}
+                  </td>
+                  <td>
+                    {item.isActive === false ? (
+                      <StatusPill status="INACTIVE" />
+                    ) : item.isAvailable ? (
+                      <Pill tone="good" icon="check">
+                        Can be ordered
+                      </Pill>
+                    ) : (
+                      <Pill tone="warning" icon="alert">
+                        Not available
+                      </Pill>
+                    )}
+                  </td>
+                  <td>
+                    <div className="button-row table-actions">
+                      <Button variant="secondary" onClick={() => beginEdit(item)}>
+                        Edit
+                      </Button>
+                      <RowMenu
+                        label={`More for ${item.name}`}
+                        items={
+                          item.isActive === false
+                            ? [
+                                {
+                                  label: 'Reactivate',
+                                  onSelect: () => void toggleAvailability(item),
+                                },
+                              ]
+                            : [
+                                {
+                                  label: item.isAvailable
+                                    ? 'Mark as not available'
+                                    : 'Mark as available',
+                                  onSelect: () => void toggleAvailability(item),
+                                },
+                                {
+                                  label: 'Deactivate',
+                                  danger: true,
+                                  onSelect: () => {
+                                    setError('');
+                                    setRemoving(item);
+                                  },
+                                },
+                              ]
+                        }
+                      />
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </TableWrap>
+        ) : (
+          <Empty icon="search" title="No dishes found" />
+        )}
+      </Card>
+      {formOpen && (
+        <Modal title={editId ? 'Edit dish' : 'Add a dish'} onClose={resetForm}>
           <form className="form-stack" onSubmit={(e) => void save(e)}>
             <Field label="Food location">
               <Select
@@ -185,7 +338,7 @@ export function AdminMenus({ token }: { token: string }) {
                   ))}
               </Select>
             </Field>
-            <Field label="Item name">
+            <Field label="Name">
               <Input
                 required
                 maxLength={200}
@@ -228,7 +381,7 @@ export function AdminMenus({ token }: { token: string }) {
                 checked={form.isAvailable}
                 onChange={(e) => setForm({ ...form, isAvailable: e.target.checked })}
               />{' '}
-              Available for ordering
+              Can be ordered now
             </label>
             {editId && (
               <label className="check-line">
@@ -237,105 +390,35 @@ export function AdminMenus({ token }: { token: string }) {
                   checked={form.isActive}
                   onChange={(e) => setForm({ ...form, isActive: e.target.checked })}
                 />{' '}
-                Item is active
+                On the menu
               </label>
             )}
-            <div className="button-row">
-              <Button
-                type="submit"
-                disabled={
-                  busy || !locations.some((l) => l.isActive && String(l.id) === form.foodLocationId)
-                }
-              >
-                {busy ? 'Saving…' : editId ? 'Save changes' : 'Add menu item'}
-              </Button>
-              {editId && (
-                <Button type="button" variant="secondary" onClick={resetForm}>
-                  Cancel edit
-                </Button>
-              )}
-            </div>
-          </form>
-        </Card>
-        <Card>
-          <div className="card-heading">
-            <div>
-              <h2>Menu catalogue</h2>
-              <p>{items.length} item(s) in the database, including inactive items.</p>
-            </div>
-          </div>
-          <div className="toolbar">
-            <span className="field-label">Filter by location</span>
-            <Select value={locationFilter} onChange={(e) => setLocationFilter(e.target.value)}>
-              <option value="ALL">All locations</option>
-              {locations.map((l) => (
-                <option value={l.id} key={l.id}>
-                  {l.name}
-                </option>
-              ))}
-            </Select>
-          </div>
-          {loading ? (
-            <Loading />
-          ) : shown.length ? (
-            <div className="management-list">
-              {shown.map((item) => (
-                <div className="management-row menu-management-row" key={item.id}>
-                  <div className="food-mini">{foodSymbol(item.category)}</div>
-                  <div className="management-main">
-                    <strong>{item.name}</strong>
-                    <span>
-                      {item.location?.name ||
-                        locations.find((l) => l.id === item.foodLocationId)?.name ||
-                        `Location ${item.foodLocationId}`}{' '}
-                      · {item.category || 'Uncategorised'}
-                    </span>
-                    <small>{item.description || 'No description'}</small>
-                  </div>
-                  <div className="menu-management-price">
-                    <strong>{item.price.amountFormatted}</strong>
-                    <span>
-                      {item.isActive === false
-                        ? 'Inactive'
-                        : item.isAvailable
-                          ? 'Available'
-                          : 'Unavailable'}
-                    </span>
-                  </div>
-                  <Button variant="ghost" onClick={() => beginEdit(item)}>
-                    Edit
-                  </Button>
-                  {item.isActive === false ? (
-                    <Button variant="secondary" onClick={() => void toggleAvailability(item)}>
-                      Reactivate
-                    </Button>
-                  ) : (
-                    <>
-                      <Button variant="secondary" onClick={() => void toggleAvailability(item)}>
-                        {item.isAvailable ? 'Mark unavailable' : 'Make available'}
-                      </Button>
-                      <Button variant="danger" onClick={() => void deactivate(item)}>
-                        Deactivate
-                      </Button>
-                    </>
-                  )}
-                </div>
-              ))}
-            </div>
-          ) : (
-            <Empty
-              title="No menu items found"
-              detail="Create the first menu item using the form."
+            <DialogButtons
+              error={error}
+              busy={busy}
+              blocked={!locations.some((l) => l.isActive && String(l.id) === form.foodLocationId)}
+              label={editId ? 'Save changes' : 'Add dish'}
+              onCancel={resetForm}
             />
-          )}
-        </Card>
-      </div>
+          </form>
+        </Modal>
+      )}
+      {removing && (
+        <Modal title={`Deactivate ${removing.name}?`} onClose={() => setRemoving(undefined)}>
+          <p>
+            Teachers no longer see it on the menu. Orders already placed keep it, and you can
+            reactivate it later.
+          </p>
+          <DialogButtons
+            error={error}
+            busy={busy}
+            danger
+            label="Deactivate"
+            onCancel={() => setRemoving(undefined)}
+            onConfirm={() => void deactivate(removing)}
+          />
+        </Modal>
+      )}
     </>
   );
 }
-
-function foodSymbol(category: string | null | undefined) {
-  const value = (category || '').toLowerCase();
-  return value.includes('drink') ? '◉' : value.includes('snack') ? '✦' : '◒';
-}
-

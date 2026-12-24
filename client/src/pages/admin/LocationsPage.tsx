@@ -1,30 +1,37 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, asMessage } from '../../api';
-import type { Location } from '../../types';
+import { count } from '../../format';
+import { Icon } from '../../icons';
+import type { Location, User } from '../../types';
 import {
   Alert,
   Button,
   Card,
+  DialogButtons,
   Empty,
   Field,
   Input,
   Loading,
+  Modal,
   PageHeader,
   StatusPill,
+  TableWrap,
   Textarea,
 } from '../../ui';
 
-/** Admin page — manage the vendor (food location) directory. */
+/** The food locations. Staff see the list; administrators can change it. */
 
 /** Location names are English; Bangla belongs in the optional nameBn field. */
 const ENGLISH_NAME = /^[A-Za-z][A-Za-z0-9 .&'()-]*$/;
 
-export function AdminLocations({ token }: { token: string }) {
+export function AdminLocations({ token, user }: { token: string; user: User }) {
+  const canEdit = user.role === 'ADMIN';
   const [locations, setLocations] = useState<Location[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [editId, setEditId] = useState<number | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
   const [form, setForm] = useState({ name: '', nameBn: '', description: '' });
   const [busy, setBusy] = useState(false);
   async function load() {
@@ -49,9 +56,18 @@ export function AdminLocations({ token }: { token: string }) {
       nameBn: location.nameBn ?? '',
       description: location.description ?? '',
     });
+    setError('');
     setSuccess('');
+    setFormOpen(true);
+  }
+  function beginAdd() {
+    resetForm();
+    setError('');
+    setSuccess('');
+    setFormOpen(true);
   }
   function resetForm() {
+    setFormOpen(false);
     setEditId(null);
     setForm({ name: '', nameBn: '', description: '' });
   }
@@ -73,10 +89,10 @@ export function AdminLocations({ token }: { token: string }) {
     const matchesAllowed = ALLOWED_LOCATIONS.some(
       (allowed) => allowed.toLowerCase() === name.toLowerCase(),
     );
-    if (!matchesAllowed) {
-      setError(
-        `Allowed location names are: ${ALLOWED_LOCATIONS.join(', ')}. Please select one.`,
-      );
+    // A location that already has another name can still have its details edited.
+    const unchanged = locations.find((l) => l.id === editId)?.name === name;
+    if (!matchesAllowed && !unchanged) {
+      setError(`Allowed location names are: ${ALLOWED_LOCATIONS.join(', ')}. Please select one.`);
       setBusy(false);
       return;
     }
@@ -115,29 +131,85 @@ export function AdminLocations({ token }: { token: string }) {
   return (
     <>
       <PageHeader
-        eyebrow="ADMINISTRATION"
         title="Food locations"
-        description="Manage the participating campus vendors shown to teachers."
+        description={
+          canEdit
+            ? 'The campus food locations teachers can order from.'
+            : 'The campus food locations teachers can order from. Only an administrator can change them.'
+        }
+        action={
+          canEdit && (
+            <Button onClick={beginAdd}>
+              <Icon name="plus" /> Add a location
+            </Button>
+          )
+        }
       />
-      {error && <Alert>{error}</Alert>}
+      {error && !formOpen && <Alert>{error}</Alert>}
       {success && (
         <Alert tone="success" onClose={() => setSuccess('')}>
           {success}
         </Alert>
       )}
-      <div className="content-grid admin-form-grid">
-        <Card>
-          <div className="card-heading">
-            <div>
-              <h2>{editId ? 'Edit location' : 'Add a location'}</h2>
-              <p>Changes are saved to the API and database.</p>
-            </div>
-          </div>
+      <Card>
+        <div className="toolbar">
+          <h2>{loading ? 'Locations' : count(locations.length, 'location')}</h2>
+        </div>
+        {loading ? (
+          <Loading />
+        ) : locations.length ? (
+          <TableWrap stack>
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Description</th>
+                <th>Status</th>
+                {canEdit && (
+                  <th>
+                    <span className="sr-only">Actions</span>
+                  </th>
+                )}
+              </tr>
+            </thead>
+            <tbody>
+              {locations.map((location) => (
+                <tr key={location.id} className={location.isActive ? undefined : 'row-off'}>
+                  <td>
+                    <strong>{location.name}</strong>
+                    {location.nameBn && (
+                      <small className="table-subtitle" lang="bn">
+                        {location.nameBn}
+                      </small>
+                    )}
+                  </td>
+                  <td className="cell-text">{location.description}</td>
+                  <td>
+                    <StatusPill status={location.isActive ? 'ACTIVE' : 'INACTIVE'} />
+                  </td>
+                  {canEdit && (
+                    <td>
+                      <div className="button-row table-actions">
+                        <Button variant="secondary" onClick={() => beginEdit(location)}>
+                          Edit
+                        </Button>
+                        <Button variant="ghost" onClick={() => void toggleActive(location)}>
+                          {location.isActive ? 'Deactivate' : 'Reactivate'}
+                        </Button>
+                      </div>
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </TableWrap>
+        ) : (
+          <Empty icon="pin" title="No locations yet" />
+        )}
+      </Card>
+      {formOpen && (
+        <Modal title={editId ? 'Edit location' : 'Add a location'} onClose={resetForm}>
           <form className="form-stack" onSubmit={(e) => void save(e)}>
-            <Field
-              label="Location name (English)"
-              hint="English letters only — the Bangla name goes in the optional field below."
-            >
+            <Field label="Name in English">
               <Input
                 required
                 maxLength={200}
@@ -146,74 +218,31 @@ export function AdminLocations({ token }: { token: string }) {
                 placeholder="e.g. Bottola"
               />
             </Field>
-            <Field label="Bangla name (optional)" hint="বাংলা নাম — ইচ্ছামতো অনুবাদ">
+            <Field label="Name in Bangla (optional)">
               <Input
+                lang="bn"
                 value={form.nameBn}
                 onChange={(e) => setForm({ ...form, nameBn: e.target.value })}
                 placeholder="বাংলা নাম"
               />
             </Field>
-            <Field label="Description">
+            <Field label="Description (optional)">
               <Textarea
                 rows={3}
                 value={form.description}
                 onChange={(e) => setForm({ ...form, description: e.target.value })}
-                placeholder="Food types or service information"
+                placeholder="What they serve, or where to find them"
               />
             </Field>
-            <div className="button-row">
-              <Button type="submit" disabled={busy}>
-                {busy ? 'Saving…' : editId ? 'Save changes' : 'Create location'}
-              </Button>
-              {editId && (
-                <Button type="button" variant="secondary" onClick={resetForm}>
-                  Cancel edit
-                </Button>
-              )}
-            </div>
+            <DialogButtons
+              error={error}
+              busy={busy}
+              label={editId ? 'Save changes' : 'Add location'}
+              onCancel={resetForm}
+            />
           </form>
-        </Card>
-        <Card>
-          <div className="card-heading">
-            <div>
-              <h2>Location directory</h2>
-              <p>
-                {loading
-                  ? 'Loading location records from the API…'
-                  : `${locations.length} saved location(s), including inactive vendors.`}
-              </p>
-            </div>
-            <Button variant="secondary" onClick={() => void load()}>
-              ↻ Refresh
-            </Button>
-          </div>
-          {loading ? (
-            <Loading />
-          ) : locations.length ? (
-            <div className="management-list">
-              {locations.map((location) => (
-                <div className="management-row" key={location.id}>
-                  <span className="location-dot">{location.name.slice(0, 1)}</span>
-                  <div className="management-main">
-                    <strong>{location.name}</strong>
-                    <span>{location.nameBn || location.description || 'No description'}</span>
-                  </div>
-                  <StatusPill status={location.isActive ? 'ACTIVE' : 'INACTIVE'} />
-                  <Button variant="ghost" onClick={() => beginEdit(location)}>
-                    Edit
-                  </Button>
-                  <Button variant="secondary" onClick={() => void toggleActive(location)}>
-                    {location.isActive ? 'Deactivate' : 'Reactivate'}
-                  </Button>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <Empty title="No locations yet" />
-          )}
-        </Card>
-      </div>
+        </Modal>
+      )}
     </>
   );
 }
-

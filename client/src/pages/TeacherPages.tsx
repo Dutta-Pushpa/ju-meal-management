@@ -1,5 +1,12 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { api, asMessage, currentDhakaMonth, todayInDhaka } from '../api';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { api, apiAll, asMessage, currentDhakaMonth, dhakaClock, todayInDhaka } from '../api';
+import { BudgetRing } from '../BudgetRing';
+import { count, dhakaTime, longDate, money, takaToMinor } from '../format';
+import { useLoad } from '../hooks';
+import { Icon } from '../icons';
+import { duration, LOW_BALANCE_MINOR, minutesUntil } from '../notices';
+import { createCheckoutKeys } from '../checkout';
+import { ENTRY_NAMES } from './admin/BudgetPage';
 import type {
   BudgetRequest,
   BudgetSummary,
@@ -7,21 +14,27 @@ import type {
   Location,
   MenuItem,
   Order,
+  Routine,
   User,
 } from '../types';
 import {
   Alert,
+  Avatar,
   Button,
   Card,
   Empty,
   Field,
+  Figures,
   Input,
   Loading,
+  Modal,
   PageHeader,
+  SearchInput,
   Select,
-  StatCard,
+  StaffName,
   StatusPill,
   TableWrap,
+  Tabs,
   Textarea,
 } from '../ui';
 
@@ -31,8 +44,10 @@ function splitMonth(monthValue: string): { year: number; month: number } {
   return { year: year ?? new Date().getFullYear(), month: month ?? new Date().getMonth() + 1 };
 }
 
-/** Balances below this (100 taka) trigger the low-balance warning. */
-const LOW_BALANCE_PAISA = 10000;
+interface Deadlines {
+  orderBy: string;
+  cancelBy: string;
+}
 
 export function TeacherOverview({
   token,
@@ -41,12 +56,17 @@ export function TeacherOverview({
 }: {
   token: string;
   user: User;
-  onNavigate: (view: string) => void;
+  onNavigate: (view: 'meals' | 'my-orders' | 'budget') => void;
 }) {
   const [budget, setBudget] = useState<BudgetSummary | null>(null);
   const [orders, setOrders] = useState<Order[]>([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
+  const today = todayInDhaka();
+  const duty = useLoad(
+    () => api<Routine>(`/delivery/routine?from=${today}&to=${today}`, { token }),
+    [token, today],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -75,151 +95,226 @@ export function TeacherOverview({
     };
   }, [token]);
 
+  const deadlines = useLoad(() => api<Deadlines>('/orders/deadlines', { token }), [token]);
+  const minutesLeft = deadlines.data ? minutesUntil(dhakaClock(), deadlines.data.orderBy) : 0;
+  const todaysOrders = orders.filter(
+    (order) => order.orderDate === today && order.status !== 'CANCELLED',
+  );
+  const staff = duty.data?.days[0].staff;
+
   return (
     <>
-      <PageHeader
-        eyebrow="TEACHER PORTAL"
-        title={`Good ${getGreeting()}, ${user.fullName.split(' ')[0]}`}
-        description="Your monthly meals, budget and recent orders in one place."
-        action={<Button onClick={() => onNavigate('meals')}>＋ Order a meal</Button>}
-      />
+      <PageHeader title={`Good ${getGreeting()}, ${user.fullName}`} />
       {error && <Alert>{error}</Alert>}
-      {!loading &&
-        budget &&
-        budget.available.amountPaisa >= 0 &&
-        budget.available.amountPaisa < LOW_BALANCE_PAISA && (
-          <Alert>
-            ⚠ Low balance: you have {budget.available.amountFormatted} remaining for{' '}
-            {budget.period.name}. Requests above this amount may be declined unless debt is
-            allowed by policy.
-          </Alert>
-        )}
-      {!loading && budget && budget.available.amountPaisa < 0 && (
-        <Alert>
-          ⚠ Outstanding debt: your balance is {budget.available.amountFormatted}. Further orders
-          may be blocked by policy until the balance is restored.
-        </Alert>
-      )}
+      {!loading && budget && <BalanceWarning budget={budget} />}
       {loading ? (
         <Loading />
       ) : (
         <>
-          <div className="stat-grid">
-            <StatCard
-              label="Available balance"
-              value={budget?.available.amountFormatted ?? '—'}
-              detail={budget ? `${budget.period.name} · remaining to spend` : 'No monthly budget yet'}
-              tone={budget && budget.available.amountPaisa < 0 ? 'orange' : 'violet'}
-              symbol="৳"
-            />
-            <StatCard
-              label="Allocated this month"
-              value={budget?.allocated.amountFormatted ?? '—'}
-              detail="Monthly allocation (may include edits)"
-              tone="blue"
-              symbol="↗"
-            />
-            <StatCard
-              label="Carried forward"
-              value={budget?.carryForward.amountFormatted ?? '—'}
-              detail="From previous months"
-              tone={budget && budget.carryForward.amountPaisa < 0 ? 'orange' : 'blue'}
-              symbol="↺"
-            />
-            <StatCard
-              label="Spent this month"
-              value={budget?.spent.amountFormatted ?? '—'}
-              detail="Confirmed meal orders"
-              tone="orange"
-              symbol="↘"
-            />
-            <StatCard
-              label="Recent orders"
-              value={String(orders.length)}
-              detail="Latest orders from your history"
-              tone="green"
-              symbol="≡"
-            />
-          </div>
-          <div className="content-grid content-grid-home">
+          <div className="content-grid grid-wide-left">
             <Card>
               <div className="card-heading">
-                <div>
-                  <h2>Recent orders</h2>
-                  <p>Your latest meal requests</p>
-                </div>
-                <Button variant="ghost" onClick={() => onNavigate('orders')}>
-                  View all ↗
+                <h2>{budget ? budget.period.name : 'My budget'}</h2>
+                <Button variant="ghost" onClick={() => onNavigate('budget')}>
+                  All entries <Icon name="arrowRight" />
                 </Button>
               </div>
-              {orders.length ? (
-                <div className="order-list">
-                  {orders.slice(0, 5).map((order) => (
-                    <div className="order-row" key={order.id}>
-                      <div className="order-icon">🍽</div>
-                      <div className="order-main">
-                        <strong>{order.foodLocation.name}</strong>
-                        <span>
-                          Order #{order.id} · {order.orderDate}
-                        </span>
-                      </div>
-                      <div className="order-side">
-                        <strong>{order.total.amountFormatted}</strong>
-                        <StatusPill status={order.status} />
-                      </div>
-                    </div>
-                  ))}
-                </div>
+              {budget ? (
+                <BudgetFigures budget={budget} />
               ) : (
-                <Empty title="No orders yet" detail="Your meal orders will appear here." />
+                <Empty icon="wallet" title="No monthly budget yet" />
               )}
             </Card>
-            <Card className="quick-card">
+            <Card className="card-first">
               <div className="card-heading">
-                <div>
-                  <h2>Quick actions</h2>
-                  <p>Everything you need for today</p>
-                </div>
+                <h2>Today</h2>
               </div>
-              <button className="quick-action" onClick={() => onNavigate('meals')}>
-                <span className="quick-icon quick-icon-violet">＋</span>
-                <span>
-                  <strong>Browse today’s menu</strong>
-                  <small>Choose meals from campus locations</small>
-                </span>
-                <b>→</b>
-              </button>
-              <button className="quick-action" onClick={() => onNavigate('budget')}>
-                <span className="quick-icon quick-icon-green">৳</span>
-                <span>
-                  <strong>Check budget history</strong>
-                  <small>Review spending, refunds and allocations</small>
-                </span>
-                <b>→</b>
-              </button>
-              <button className="quick-action" onClick={() => onNavigate('orders')}>
-                <span className="quick-icon quick-icon-orange">≡</span>
-                <span>
-                  <strong>Manage my orders</strong>
-                  <small>Track or cancel eligible orders</small>
-                </span>
-                <b>→</b>
-              </button>
+              <div className="today">
+                {todaysOrders.length > 0 ? (
+                  <ul className="plain-list">
+                    {todaysOrders.map((order) => (
+                      <li key={order.id}>
+                        <span>
+                          <strong>{order.foodLocation.name}</strong>
+                          <small className="table-subtitle">
+                            {order.items
+                              .map((item) => `${item.name} × ${item.quantity}`)
+                              .join(', ')}
+                          </small>
+                        </span>
+                        <StatusPill status={order.status} forTeacher />
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p>You have not ordered anything for today.</p>
+                )}
+                {deadlines.data && (
+                  <p
+                    className={
+                      minutesLeft > 0 && minutesLeft <= 60 ? 'time-left soon' : 'time-left'
+                    }
+                  >
+                    <Icon name="clock" size={20} />
+                    {minutesLeft > 0
+                      ? `Order before ${deadlines.data.orderBy}, ${duration(minutesLeft)} left`
+                      : `Ordering closed at ${deadlines.data.orderBy}`}
+                  </p>
+                )}
+                {minutesLeft > 0 && (
+                  <Button block onClick={() => onNavigate('meals')}>
+                    <Icon name="meal" />{' '}
+                    {todaysOrders.length ? 'Order something else' : 'Order a meal'}
+                  </Button>
+                )}
+                {duty.data && (
+                  <div className="duty">
+                    <Avatar name={staff?.fullName ?? '?'} />
+                    <div>
+                      <small>Delivers today</small>
+                      <StaffName staff={staff ?? null} />
+                    </div>
+                  </div>
+                )}
+              </div>
             </Card>
           </div>
+          <Card>
+            <div className="card-heading">
+              <h2>Latest orders</h2>
+              <Button variant="ghost" onClick={() => onNavigate('my-orders')}>
+                All orders <Icon name="arrowRight" />
+              </Button>
+            </div>
+            {orders.length ? (
+              <OrderTable orders={orders} />
+            ) : (
+              <Empty icon="meal" title="No orders yet" detail="Your orders will appear here." />
+            )}
+          </Card>
         </>
       )}
     </>
   );
 }
 
-export function TeacherMeals({
-  token,
-  onOrderPlaced,
-}: {
-  token: string;
-  onOrderPlaced: () => void;
-}) {
+function BalanceWarning({ budget }: { budget: BudgetSummary }) {
+  const balance = budget.available.amountMinor;
+  if (balance >= LOW_BALANCE_MINOR) return null;
+  return balance < 0 ? (
+    <Alert>
+      <strong>You owe {money(-balance)}.</strong> Pay in cash to clear it, or it is taken off next
+      month’s budget.
+    </Alert>
+  ) : (
+    <Alert tone="warning">
+      <strong>
+        Only {money(balance)} left for {budget.period.name}.
+      </strong>{' '}
+      You can pay in more cash to the administrator.
+    </Alert>
+  );
+}
+
+/** The balance with what it is made of. */
+function BudgetFigures({ budget }: { budget: BudgetSummary }) {
+  const balance = budget.available.amountMinor;
+  return (
+    <div className="summary">
+      <BudgetRing
+        size={148}
+        fundsMinor={budget.available.amountMinor + spentMinor(budget)}
+        spentMinor={spentMinor(budget)}
+      />
+      <Figures
+        items={[
+          {
+            label: 'Balance',
+            value: money(balance),
+            detail: budget.debtAllowance.amountMinor
+              ? `You may owe up to ${money(budget.debtAllowance.amountMinor)}`
+              : 'left to spend',
+            tone: balance < 0 ? 'danger' : balance < LOW_BALANCE_MINOR ? 'warning' : undefined,
+          },
+          {
+            label: 'Spent',
+            value: money(spentMinor(budget)),
+            detail: 'on meals, less refunds',
+          },
+          {
+            label: 'Added this month',
+            value: money(budget.allocated.amountMinor + budget.cashAdded.amountMinor),
+            detail: `${money(budget.allocated.amountMinor)} allocated, ${money(budget.cashAdded.amountMinor)} cash`,
+          },
+          ...(budget.adjusted.amountMinor
+            ? [
+                {
+                  label: 'Corrections',
+                  value: money(budget.adjusted.amountMinor),
+                  detail: 'made by an administrator',
+                },
+              ]
+            : []),
+          {
+            label: 'From last month',
+            value: money(budget.carryForward.amountMinor),
+            detail: 'left over, or taken off if you owed',
+          },
+        ]}
+      />
+    </div>
+  );
+}
+
+function OrderTable({ orders, action }: { orders: Order[]; action?: (order: Order) => ReactNode }) {
+  return (
+    <TableWrap stack>
+      <thead>
+        <tr>
+          <th>Day</th>
+          <th>Dishes</th>
+          <th>Location</th>
+          <th>Status</th>
+          <th className="align-right">Total</th>
+          {action && (
+            <th>
+              <span className="sr-only">Actions</span>
+            </th>
+          )}
+        </tr>
+      </thead>
+      <tbody>
+        {orders.map((order) => (
+          <tr key={order.id} className={order.status === 'CANCELLED' ? 'row-off' : undefined}>
+            <td className="cell-date">
+              <strong>{longDate(order.orderDate)}</strong>
+              <small className="table-subtitle">
+                Order #{order.id}, placed {dhakaTime(order.confirmedAt)}
+              </small>
+            </td>
+            <td className="cell-text">
+              {order.items.map((item) => (
+                <div key={item.id}>
+                  {item.name} <strong>× {item.quantity}</strong>
+                </div>
+              ))}
+            </td>
+            <td data-label="Location">{order.foodLocation.name}</td>
+            <td>
+              <StatusPill status={order.status} forTeacher />
+            </td>
+            <td className="align-right cell-strong" data-label="Total">
+              {money(order.total.amountMinor)}
+            </td>
+            {action && <td className="align-right">{action(order)}</td>}
+          </tr>
+        ))}
+      </tbody>
+    </TableWrap>
+  );
+}
+
+export function TeacherMeals({ token }: { token: string }) {
   const [locations, setLocations] = useState<Location[]>([]);
   const [locationId, setLocationId] = useState('');
   const [items, setItems] = useState<MenuItem[]>([]);
@@ -233,6 +328,9 @@ export function TeacherMeals({
   const [alternativeName, setAlternativeName] = useState('');
   const [alternativePrice, setAlternativePrice] = useState('');
   const [budget, setBudget] = useState<BudgetSummary | null>(null);
+  const checkoutKeys = useRef(createCheckoutKeys());
+  const deadlines = useLoad(() => api<Deadlines>('/orders/deadlines', { token }), [token]);
+  const closed = deadlines.data !== undefined && dhakaClock() >= deadlines.data.orderBy;
 
   useEffect(() => {
     let cancelled = false;
@@ -302,8 +400,8 @@ export function TeacherMeals({
     [items, search],
   );
   const cartItems = items.filter((item) => (cart[item.id] ?? 0) > 0);
-  const totalPaisa = cartItems.reduce(
-    (sum, item) => sum + item.price.amountPaisa * cart[item.id]!,
+  const totalMinor = cartItems.reduce(
+    (sum, item) => sum + item.price.amountMinor * cart[item.id],
     0,
   );
   const setQuantity = (id: number, next: number) =>
@@ -311,258 +409,272 @@ export function TeacherMeals({
 
   async function submitOrder() {
     if (!locationId || !cartItems.length) return;
-    const alternativeTaka = Number.parseFloat(alternativePrice);
-    if (alternativeName.trim() && (!Number.isFinite(alternativeTaka) || alternativeTaka <= 0)) {
-      setError('Enter a positive price for the alternative item, or leave it blank.');
+    const alternativeMinor = takaToMinor(alternativePrice);
+    if (alternativeName.trim() && !alternativeMinor) {
+      setError('Enter a price for the alternative dish, or leave its name blank.');
       return;
     }
     setSubmitting(true);
     setError('');
     setSuccess('');
     try {
-      const idempotencyKey =
-        typeof crypto !== 'undefined' && 'randomUUID' in crypto
-          ? crypto.randomUUID()
-          : `ju-meal-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+      const request = {
+        orderDate: todayInDhaka(),
+        foodLocationId: Number(locationId),
+        items: cartItems.map((item) => ({
+          menuItemId: item.id,
+          quantity: cart[item.id],
+          notes: notes[item.id] || undefined,
+        })),
+        ...(alternativeName.trim() && alternativeMinor
+          ? {
+              alternativeItemName: alternativeName.trim(),
+              alternativeUnitPriceMinor: alternativeMinor,
+            }
+          : {}),
+      };
       const order = await api<Order>('/orders', {
         token,
         method: 'POST',
-        body: {
-          orderDate: todayInDhaka(),
-          foodLocationId: Number(locationId),
-          idempotencyKey,
-          items: cartItems.map((item) => ({
-            menuItemId: item.id,
-            quantity: cart[item.id],
-            notes: notes[item.id] || undefined,
-          })),
-          ...(alternativeName.trim() && Number.isFinite(alternativeTaka) && alternativeTaka > 0
-            ? {
-                alternativeItemName: alternativeName.trim(),
-                alternativeUnitPricePaisa: Math.round(alternativeTaka * 100),
-              }
-            : {}),
-        },
+        body: { ...request, idempotencyKey: checkoutKeys.current.keyFor(request) },
       });
+      checkoutKeys.current.confirmed();
       setSuccess(`Order #${order.id} confirmed. Total: ${order.total.amountFormatted}.`);
       setCart({});
       setNotes({});
       setAlternativeName('');
       setAlternativePrice('');
-      onOrderPlaced();
+      setBudget(await api<BudgetSummary>('/teacher/budget', { token }).catch(() => budget));
     } catch (e) {
       setError(asMessage(e));
     } finally {
       setSubmitting(false);
+      // The answer is shown at the top; the button may be a long way down.
+      window.scrollTo({ top: 0, behavior: 'instant' });
     }
   }
+
+  /** Dishes under their category, in the order the location lists them. */
+  const groups = new Map<string, MenuItem[]>();
+  for (const item of visibleItems) {
+    const name = item.category || 'Other dishes';
+    groups.set(name, [...(groups.get(name) ?? []), item]);
+  }
+  const minutesLeft = deadlines.data ? minutesUntil(dhakaClock(), deadlines.data.orderBy) : 0;
+  const balanceAfter = budget && budget.available.amountMinor - totalMinor;
 
   return (
     <>
       <PageHeader
-        eyebrow="MEAL ORDERING"
-        title="Order your meal"
-        description="Browse live menus and prices from participating campus locations."
-        action={<span className="date-chip">Today · {todayInDhaka()}</span>}
+        title="Order a meal"
+        description="Choose one food location, then the dishes you want for today."
+        action={
+          deadlines.data &&
+          !closed && (
+            <p className={minutesLeft <= 60 ? 'time-left soon' : 'time-left'}>
+              <Icon name="clock" size={20} />
+              Order before {deadlines.data.orderBy}, {duration(minutesLeft)} left
+            </p>
+          )
+        }
       />
       {error && <Alert>{error}</Alert>}
+      {closed && (
+        <Alert tone="warning">
+          <strong>Ordering for today closed at {deadlines.data!.orderBy}.</strong> You can look at
+          the menus and order tomorrow.
+        </Alert>
+      )}
       {success && (
         <Alert tone="success" onClose={() => setSuccess('')}>
           {success}
         </Alert>
       )}
-      {budget &&
-        budget.available.amountPaisa >= 0 &&
-        budget.available.amountPaisa < LOW_BALANCE_PAISA && (
-          <Alert>
-            ⚠ Low balance: only {budget.available.amountFormatted} remains for{' '}
-            {budget.period.name}.
-          </Alert>
-        )}
-      {budget && budget.available.amountPaisa < 0 && (
-        <Alert>
-          ⚠ Outstanding debt: your balance is {budget.available.amountFormatted}.
-        </Alert>
-      )}
+      {budget && <BalanceWarning budget={budget} />}
       {loading ? (
         <Loading />
       ) : locations.length === 0 ? (
         <Empty
+          icon="pin"
           title="No locations available"
           detail="There are currently no active campus food locations."
         />
       ) : (
         <div className="meal-layout">
-          <div className="meal-main">
-            <div className="location-tabs" role="tablist" aria-label="Food locations">
+          <Card>
+            <div className="places" role="group" aria-label="Food locations">
               {locations.map((location) => (
                 <button
-                  className={`location-tab ${String(location.id) === locationId ? 'active' : ''}`}
                   key={location.id}
+                  aria-pressed={String(location.id) === locationId}
                   onClick={() => setLocationId(String(location.id))}
                 >
-                  <span className="location-dot">{location.name.slice(0, 1)}</span>
-                  <span>
-                    <strong>{location.name}</strong>
-                    <small>{location.nameBn || 'Campus food location'}</small>
-                  </span>
+                  {location.name} {location.nameBn && <small>{location.nameBn}</small>}
                 </button>
               ))}
             </div>
-            <div className="menu-heading">
+            <div className="toolbar">
               <div>
-                <h2>Available menu</h2>
-                <p>
-                  {locations.find((l) => String(l.id) === locationId)?.description ||
-                    'Fresh choices from your selected location.'}
-                </p>
+                <h2>Menu at {locations.find((l) => String(l.id) === locationId)?.name}</h2>
+                <p>{locations.find((l) => String(l.id) === locationId)?.description}</p>
               </div>
-              <Input
-                aria-label="Search menu"
-                placeholder="Search menu…"
+              <SearchInput
+                label="Search menu"
+                placeholder="Search dish"
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                onChange={setSearch}
               />
             </div>
             {items.length === 0 ? (
-              <Empty
-                title="No available menu items"
-                detail="This location has not published any available items."
-              />
+              <Empty icon="meal" title="Nothing on the menu here today" />
             ) : visibleItems.length === 0 ? (
-              <Empty title="No matching dishes" detail="Try another search term." />
+              <Empty icon="search" title="No matching dishes" detail="Try another search." />
             ) : (
-              <div className="menu-grid">
-                {visibleItems.map((item) => (
-                  <Card className="menu-card" key={item.id}>
-                    <div className="food-art">
-                      <span>{foodSymbol(item.category)}</span>
-                      <em>{item.category || 'Campus favourite'}</em>
-                    </div>
-                    <div className="menu-card-body">
-                      <div className="menu-item-title">
-                        <h3>{item.name}</h3>
-                        <strong>{item.price.amountFormatted}</strong>
-                      </div>
-                      <p>{item.description || 'Prepared fresh by the food location.'}</p>
-                      <div className="menu-card-bottom">
-                        <small>Price per serving</small>
-                        <div className="quantity-stepper">
+              [...groups].map(([name, dishes]) => (
+                <section className="dish-group" key={name}>
+                  <h3>{name}</h3>
+                  {dishes.map((item) => {
+                    const quantity = cart[item.id] ?? 0;
+                    return (
+                      <div className={quantity ? 'dish chosen' : 'dish'} key={item.id}>
+                        <div>
+                          <strong>{item.name}</strong>
+                          {item.description && <small>{item.description}</small>}
+                        </div>
+                        <span className="dish-price">{money(item.price.amountMinor)}</span>
+                        <div className="stepper">
                           <button
                             aria-label={`Remove one ${item.name}`}
-                            onClick={() => setQuantity(item.id, (cart[item.id] ?? 0) - 1)}
-                            disabled={!cart[item.id]}
+                            onClick={() => setQuantity(item.id, quantity - 1)}
+                            disabled={!quantity}
                           >
-                            −
+                            <Icon name="minus" />
                           </button>
-                          <span>{cart[item.id] ?? 0}</span>
+                          <span>{quantity}</span>
                           <button
                             aria-label={`Add one ${item.name}`}
-                            onClick={() => setQuantity(item.id, (cart[item.id] ?? 0) + 1)}
-                            disabled={(cart[item.id] ?? 0) >= 100}
+                            onClick={() => setQuantity(item.id, quantity + 1)}
+                            disabled={quantity >= 100}
                           >
-                            ＋
+                            <Icon name="plus" />
                           </button>
                         </div>
+                        {quantity > 0 && (
+                          <Input
+                            aria-label={`Note for ${item.name}`}
+                            placeholder="Note for this dish (optional)"
+                            value={notes[item.id] ?? ''}
+                            onChange={(e) =>
+                              setNotes((old) => ({ ...old, [item.id]: e.target.value }))
+                            }
+                          />
+                        )}
                       </div>
-                      {(cart[item.id] ?? 0) > 0 && (
-                        <Input
-                          aria-label={`Notes for ${item.name}`}
-                          placeholder="Notes for this item (optional)"
-                          value={notes[item.id] ?? ''}
-                          onChange={(e) =>
-                            setNotes((old) => ({ ...old, [item.id]: e.target.value }))
-                          }
-                        />
-                      )}
-                    </div>
-                  </Card>
-                ))}
-              </div>
+                    );
+                  })}
+                </section>
+              ))
             )}
-          </div>
-          <aside className="cart-panel">
-            <div className="cart-title">
-              <div>
-                <h2>Your order</h2>
-                <p>{cartItems.reduce((sum, item) => sum + cart[item.id]!, 0)} item(s) selected</p>
-              </div>
-              <span className="cart-glyph">⌑</span>
-            </div>
+          </Card>
+          <Card className="cart">
+            <h2>
+              Your order
+              {cartItems.length > 0 &&
+                ` (${count(
+                  cartItems.reduce((sum, item) => sum + cart[item.id], 0),
+                  'dish',
+                  'dishes',
+                )})`}
+            </h2>
             {cartItems.length ? (
-              <div className="cart-lines">
+              <div>
                 {cartItems.map((item) => (
                   <div className="cart-line" key={item.id}>
                     <div>
                       <strong>{item.name}</strong>
                       <small>
-                        {item.price.amountFormatted} × {cart[item.id]}
+                        {cart[item.id]} × {money(item.price.amountMinor)}
                       </small>
                     </div>
-                    <strong>{`৳${((item.price.amountPaisa * cart[item.id]!) / 100).toLocaleString('en-BD', { minimumFractionDigits: 2 })}`}</strong>
+                    <strong>{money(item.price.amountMinor * cart[item.id])}</strong>
                     <button
-                      className="remove-item"
+                      className="icon-button"
                       aria-label={`Remove ${item.name}`}
                       onClick={() => setQuantity(item.id, 0)}
                     >
-                      ×
+                      <Icon name="close" size={16} />
                     </button>
                   </div>
                 ))}
               </div>
             ) : (
-              <div className="cart-empty">
-                <span>＋</span>
-                <strong>Your cart is empty</strong>
-                <small>Select a dish and use + to add it here.</small>
-              </div>
+              <p className="muted">Nothing chosen yet. Add a dish with the + button.</p>
             )}
-            <div className="cart-total">
-              <span>Estimated total</span>
-              <strong>{`৳${(totalPaisa / 100).toLocaleString('en-BD', { minimumFractionDigits: 2 })}`}</strong>
-            </div>
-            <div className="alternative-fields">
-              <Field label="Alternative item (optional)">
-                <Input
-                  value={alternativeName}
-                  onChange={(e) => setAlternativeName(e.target.value)}
-                  placeholder="If your first choice is unavailable"
-                  aria-label="Alternative item name"
-                />
-              </Field>
-              <Field label="Alternative price (৳)">
-                <Input
-                  type="number"
-                  min="0.01"
-                  step="0.01"
-                  value={alternativePrice}
-                  onChange={(e) => setAlternativePrice(e.target.value)}
-                  placeholder="e.g. 80"
-                  aria-label="Alternative item price in taka"
-                />
-              </Field>
-            </div>
-            <p className="cart-note">
-              Final prices and available balance are verified by the server at checkout. Ordering
-              cutoff rules are enforced by the API. The actual cost is settled at delivery.
-            </p>
+            {cartItems.length > 0 && (
+              <>
+                <details>
+                  <summary>Name another dish in case one is sold out</summary>
+                  <div className="form-stack">
+                    <Field label="Other dish">
+                      <Input
+                        value={alternativeName}
+                        onChange={(e) => setAlternativeName(e.target.value)}
+                      />
+                    </Field>
+                    <Field label="Its price (৳)">
+                      <Input
+                        type="number"
+                        min="0.01"
+                        step="0.01"
+                        value={alternativePrice}
+                        onChange={(e) => setAlternativePrice(e.target.value)}
+                        placeholder="e.g. 80"
+                      />
+                    </Field>
+                  </div>
+                </details>
+                <dl className="cart-total">
+                  <dt>Total</dt>
+                  <dd>{money(totalMinor)}</dd>
+                  {balanceAfter !== null && (
+                    <>
+                      <dt>Balance after this order</dt>
+                      <dd className={balanceAfter < 0 ? 'amount-negative' : undefined}>
+                        {money(balanceAfter)}
+                      </dd>
+                    </>
+                  )}
+                </dl>
+              </>
+            )}
             <Button
               block
-              disabled={!cartItems.length || submitting}
+              disabled={!cartItems.length || submitting || closed}
               onClick={() => void submitOrder()}
             >
               {submitting
-                ? 'Submitting order…'
-                : 'Confirm order · ' + `৳${(totalPaisa / 100).toFixed(2)}`}
+                ? 'Sending…'
+                : `Confirm order${totalMinor ? `, ${money(totalMinor)}` : ''}`}
             </Button>
-          </aside>
+            <small className="muted">
+              The total is taken from your balance now. If the meal costs more or less in the end,
+              the difference is settled on delivery.
+            </small>
+          </Card>
         </div>
       )}
     </>
   );
 }
 
-export function TeacherOrders({ token, onChanged }: { token: string; onChanged: () => void }) {
+export function TeacherOrders({ token }: { token: string }) {
+  const deadlines = useLoad(() => api<Deadlines>('/orders/deadlines', { token }), [token]);
+  const today = todayInDhaka();
+  /** Mirrors the server's rule, so the button is not offered in vain. */
+  const canCancel = (order: Order) =>
+    order.status === 'CONFIRMED' &&
+    (order.orderDate > today ||
+      (order.orderDate === today && (!deadlines.data || dhakaClock() < deadlines.data.cancelBy)));
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -576,7 +688,7 @@ export function TeacherOrders({ token, onChanged }: { token: string; onChanged: 
     setError('');
     setOrders([]);
     try {
-      setOrders(await api<Order[]>('/orders/mine?pageSize=100', { token }));
+      setOrders(await apiAll<Order>('/orders/mine', 'pageSize', { token }));
     } catch (e) {
       setError(asMessage(e));
     } finally {
@@ -598,9 +710,8 @@ export function TeacherOrders({ token, onChanged }: { token: string; onChanged: 
       });
       setCancelId(null);
       setCancelReason('');
-      setSuccess(`Order #${id} cancelled. Any eligible refund is recorded in your budget ledger.`);
+      setSuccess(`Order #${id} cancelled. The amount is back in your balance.`);
       await load();
-      onChanged();
     } catch (e) {
       setError(asMessage(e));
     } finally {
@@ -611,16 +722,19 @@ export function TeacherOrders({ token, onChanged }: { token: string; onChanged: 
   return (
     <>
       <PageHeader
-        eyebrow="YOUR ACTIVITY"
         title="My orders"
-        description="Review order details and cancel confirmed orders when the cutoff policy permits."
+        description={
+          deadlines.data
+            ? `An order can be cancelled until ${deadlines.data.cancelBy} on its day.`
+            : undefined
+        }
         action={
           <Button variant="secondary" onClick={() => void load()}>
-            ↻ Refresh
+            <Icon name="refresh" /> Refresh
           </Button>
         }
       />
-      {error && <Alert>{error}</Alert>}
+      {error && cancelId === null && <Alert>{error}</Alert>}
       {success && (
         <Alert tone="success" onClose={() => setSuccess('')}>
           {success}
@@ -628,107 +742,69 @@ export function TeacherOrders({ token, onChanged }: { token: string; onChanged: 
       )}
       <Card>
         <div className="toolbar">
-          <div>
-            <h2>Order history</h2>
-            <p>{orders.length} order(s) loaded from your account</p>
-          </div>
-          <Select
+          <h2>{count(filtered.length, 'order')}</h2>
+          <Tabs
+            label="Status"
             value={status}
-            onChange={(e) => setStatus(e.target.value)}
-            aria-label="Filter order status"
-          >
-            <option value="ALL">All statuses</option>
-            <option value="CONFIRMED">Confirmed</option>
-            <option value="COLLECTED">Collected</option>
-            <option value="DELIVERED">Delivered</option>
-            <option value="CANCELLED">Cancelled</option>
-          </Select>
+            onChange={setStatus}
+            options={[
+              { value: 'ALL', label: 'All' },
+              { value: 'CONFIRMED', label: 'Ordered' },
+              { value: 'COLLECTED', label: 'On its way' },
+              { value: 'DELIVERED', label: 'Delivered' },
+              { value: 'CANCELLED', label: 'Cancelled' },
+            ]}
+          />
         </div>
         {loading ? (
           <Loading />
         ) : filtered.length === 0 ? (
-          <Empty
-            title="No orders found"
-            detail="Orders placed through the menu will appear here."
-          />
+          <Empty icon="meal" title="No orders here" detail="Orders you place will appear here." />
         ) : (
-          <div className="order-history">
-            {filtered.map((order) => (
-              <div className="history-card" key={order.id}>
-                <div className="history-main">
-                  <div className="order-icon">🍽</div>
-                  <div>
-                    <div className="history-title">
-                      <strong>Order #{order.id}</strong>
-                      <StatusPill status={order.status} />
-                    </div>
-                    <p>
-                      {order.foodLocation.name} · {order.orderDate}
-                    </p>
-                    <div className="history-items">
-                      {order.items.map((item) => (
-                        <span key={item.id}>
-                          {item.name} <b>×{item.quantity}</b>
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-                <div className="history-side">
-                  <strong>{order.total.amountFormatted}</strong>
-                  <small>Placed {new Date(order.confirmedAt).toLocaleString()}</small>
-                  {order.status === 'CONFIRMED' && (
-                    <Button
-                      variant="danger"
-                      onClick={() => {
-                        setCancelId(order.id);
-                        setCancelReason('');
-                      }}
-                    >
-                      Cancel order
-                    </Button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
+          <OrderTable
+            orders={filtered}
+            action={(order) =>
+              canCancel(order) && (
+                <Button
+                  variant="danger"
+                  onClick={() => {
+                    setCancelId(order.id);
+                    setCancelReason('');
+                  }}
+                >
+                  Cancel order
+                </Button>
+              )
+            }
+          />
         )}
       </Card>
       {cancelId !== null && (
-        <div className="modal-backdrop" role="presentation">
-          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="cancel-heading">
-            <div className="modal-header">
-              <h2 id="cancel-heading">Cancel order #{cancelId}?</h2>
-              <button className="icon-button" aria-label="Close" onClick={() => setCancelId(null)}>
-                ×
-              </button>
-            </div>
-            <p>
-              Cancellation is subject to the university’s cutoff rules. The API will determine
-              whether a refund is permitted.
-            </p>
+        <Modal title={`Cancel order #${cancelId}?`} onClose={() => setCancelId(null)}>
+          <p>The full amount goes back to your balance.</p>
+          <div className="form-stack">
             <Field label="Reason (optional)">
               <Textarea
                 rows={3}
                 value={cancelReason}
                 onChange={(e) => setCancelReason(e.target.value)}
-                placeholder="Add a note for your records"
               />
             </Field>
+            {error && <Alert>{error}</Alert>}
             <div className="modal-actions">
               <Button variant="secondary" onClick={() => setCancelId(null)}>
-                Keep order
+                Keep the order
               </Button>
               <Button
                 variant="danger"
                 disabled={busyId === cancelId}
                 onClick={() => void cancelOrder(cancelId)}
               >
-                {busyId === cancelId ? 'Cancelling…' : 'Confirm cancellation'}
+                {busyId === cancelId ? 'Cancelling…' : 'Cancel the order'}
               </Button>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
     </>
   );
@@ -754,10 +830,9 @@ export function TeacherBudget({ token }: { token: string }) {
     setLedger([]);
     Promise.all([
       api<BudgetSummary>(`/teacher/budget?year=${year}&month=${monthNumber}`, { token }),
-      api<LedgerEntry[]>(
-        `/teacher/budget/ledger?year=${year}&month=${monthNumber}&perPage=100`,
-        { token },
-      ),
+      apiAll<LedgerEntry>(`/teacher/budget/ledger?year=${year}&month=${monthNumber}`, 'perPage', {
+        token,
+      }),
     ])
       .then(([summary, entries]) => {
         if (!cancelled) {
@@ -778,9 +853,8 @@ export function TeacherBudget({ token }: { token: string }) {
   return (
     <>
       <PageHeader
-        eyebrow="BUDGET & LEDGER"
-        title="My meal budget"
-        description="All amounts are retrieved from the budget ledger maintained by the server."
+        title="My budget"
+        description="Money left at the end of a month is credited to the next one; debt is taken off it."
         action={
           <Input
             type="month"
@@ -797,62 +871,34 @@ export function TeacherBudget({ token }: { token: string }) {
       ) : budget ? (
         <>
           {budget && !budget.hasAllocation && (
-            <Alert tone="info">
-              No budget has been allocated to you for {budget.period.name} yet. Ask an
-              administrator to allocate your monthly meal budget.
-            </Alert>
+            <Alert tone="info">You have no allocation for {budget.period.name} yet.</Alert>
           )}
-          <div className="stat-grid">
-            <StatCard
-              label="Available"
-              value={budget.available.amountFormatted}
-              detail={budget.period.name}
-              tone={budget.available.amountPaisa < 0 ? 'orange' : 'green'}
-              symbol="৳"
-            />
-            <StatCard
-              label="Allocated"
-              value={budget.allocated.amountFormatted}
-              detail={budget.allocated.amountPaisa === 0 ? 'Not allocated yet' : 'Budget assigned'}
-              tone="violet"
-              symbol="↗"
-            />
-            <StatCard
-              label="Carried forward"
-              value={budget.carryForward.amountFormatted}
-              detail="From previous months"
-              tone={budget.carryForward.amountPaisa < 0 ? 'orange' : 'blue'}
-              symbol="↺"
-            />
-            <StatCard
-              label="Spent"
-              value={budget.spent.amountFormatted}
-              detail="Confirmed meal orders"
-              tone="orange"
-              symbol="↘"
-            />
-          </div>
           <Card>
             <div className="card-heading">
-              <div>
-                <h2>Budget ledger</h2>
-                <p>{budget.period.name} activity</p>
-              </div>
-              <span className="record-count">{ledger.length} entries</span>
+              <h2>{budget.period.name}</h2>
+            </div>
+            <BudgetFigures budget={budget} />
+          </Card>
+          <Card>
+            <div className="card-heading">
+              <h2>Where the money came from and went</h2>
+              <span className="muted">
+                {ledger.length === 1 ? '1 entry' : `${ledger.length} entries`}
+              </span>
             </div>
             {ledger.length === 0 ? (
               <Empty
-                title="No transactions in this month"
-                detail="Allocations, meal orders and refunds will appear here."
+                icon="wallet"
+                title="Nothing in this month yet"
+                detail="Allocations, meals and refunds will appear here."
               />
             ) : (
-              <TableWrap>
+              <TableWrap stack>
                 <thead>
                   <tr>
-                    <th>Transaction</th>
-                    <th>Date</th>
-                    <th>Reference</th>
-                    <th>Reason</th>
+                    <th>What</th>
+                    <th>Note</th>
+                    <th>When</th>
                     <th className="align-right">Amount</th>
                   </tr>
                 </thead>
@@ -860,17 +906,40 @@ export function TeacherBudget({ token }: { token: string }) {
                   {ledger.map((entry) => (
                     <tr key={entry.id}>
                       <td>
-                        <span className={`ledger-type ledger-${entry.entryType}`}>
-                          {entry.entryType}
-                        </span>
+                        <div className="person">
+                          <span
+                            className={
+                              entry.amount.amountMinor < 0 ? 'flow flow-out' : 'flow flow-in'
+                            }
+                          >
+                            <Icon
+                              name={
+                                entry.entryType === 'debit'
+                                  ? 'meal'
+                                  : entry.amount.amountMinor < 0
+                                    ? 'minus'
+                                    : 'plus'
+                              }
+                            />
+                          </span>
+                          <div>
+                            <strong>{ENTRY_NAMES[entry.entryType] ?? entry.entryType}</strong>
+                            {entry.orderId && (
+                              <small className="table-subtitle">Order #{entry.orderId}</small>
+                            )}
+                          </div>
+                        </div>
                       </td>
-                      <td>{new Date(entry.createdAt).toLocaleString()}</td>
-                      <td>{entry.orderId ? `Order #${entry.orderId}` : `Entry #${entry.id}`}</td>
-                      <td>{entry.reason || '—'}</td>
+                      <td className="cell-text">
+                        {entry.entryType === 'debit' ? '' : entry.reason}
+                      </td>
+                      <td data-label="When">{dhakaTime(entry.createdAt)}</td>
                       <td
-                        className={`align-right amount-${entry.amount.amountPaisa >= 0 ? 'positive' : 'negative'}`}
+                        className={`align-right cell-strong${entry.amount.amountMinor > 0 ? ' amount-positive' : ''}`}
+                        data-label="Amount"
                       >
-                        {entry.amount.amountFormatted}
+                        {entry.amount.amountMinor > 0 && '+'}
+                        {money(entry.amount.amountMinor)}
                       </td>
                     </tr>
                   ))}
@@ -881,6 +950,7 @@ export function TeacherBudget({ token }: { token: string }) {
         </>
       ) : (
         <Empty
+          icon="wallet"
           title="No budget data yet"
           detail="Once a budget is allocated to you, the ledger and balance appear here."
         />
@@ -912,14 +982,13 @@ export function TeacherBudgetRequests({ token }: { token: string }) {
 
   useEffect(() => {
     void load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    const taka = Number.parseFloat(amount);
-    if (!Number.isFinite(taka) || taka <= 0) {
-      setError('Enter a valid positive amount in taka.');
+    const amountMinor = takaToMinor(amount);
+    if (!amountMinor) {
+      setError('Enter an amount in taka, up to 100,000.');
       return;
     }
     setSubmitting(true);
@@ -931,7 +1000,7 @@ export function TeacherBudgetRequests({ token }: { token: string }) {
         method: 'POST',
         body: {
           requestType,
-          amountPaisa: Math.round(taka * 100),
+          amountMinor,
           reason,
         },
       });
@@ -950,10 +1019,9 @@ export function TeacherBudgetRequests({ token }: { token: string }) {
     <Card>
       <div className="card-heading">
         <div>
-          <h2>Budget requests</h2>
-          <p>Ask for more budget or permission to go into debt</p>
+          <h2>Ask for more</h2>
+          <p>An administrator decides about more budget or permission to go into debt.</p>
         </div>
-        <span className="record-count">{requests.length} requests</span>
       </div>
       {error && <Alert>{error}</Alert>}
       {success && (
@@ -963,9 +1031,12 @@ export function TeacherBudgetRequests({ token }: { token: string }) {
       )}
       <form className="request-form" onSubmit={(e) => void submit(e)}>
         <Field label="Request type">
-          <Select value={requestType} onChange={(e) => setRequestType(e.target.value as typeof requestType)}>
-            <option value="budget_increase">Budget increase (adds to this month's budget)</option>
-            <option value="debt_allowance">Debt allowance (extra permitted debt)</option>
+          <Select
+            value={requestType}
+            onChange={(e) => setRequestType(e.target.value as typeof requestType)}
+          >
+            <option value="budget_increase">More budget this month</option>
+            <option value="debt_allowance">Permission to owe more</option>
           </Select>
         </Field>
         <Field label="Amount (৳)">
@@ -980,43 +1051,41 @@ export function TeacherBudgetRequests({ token }: { token: string }) {
           />
         </Field>
         <Field label="Reason">
-          <Textarea
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            placeholder="Why do you need this?"
-            rows={2}
-            required
-          />
+          <Textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={1} required />
         </Field>
-        <Button disabled={submitting}>
-          <span>{submitting ? 'Submitting…' : 'Submit request'}</span>
-        </Button>
+        <Button disabled={submitting}>{submitting ? 'Sending…' : 'Send request'}</Button>
       </form>
       {requests.length === 0 ? (
-        <Empty title="No requests yet" detail="Submitted requests and their status appear here." />
+        <p className="muted request-none">You have not sent any requests.</p>
       ) : (
-        <TableWrap>
+        <TableWrap stack>
           <thead>
             <tr>
               <th>Type</th>
-              <th>Amount</th>
+              <th className="align-right">Amount</th>
               <th>Reason</th>
               <th>Status</th>
-              <th>Submitted</th>
+              <th>Sent</th>
             </tr>
           </thead>
           <tbody>
             {requests.map((request) => (
               <tr key={request.id}>
                 <td>
-                  {request.requestType === 'budget_increase' ? 'Budget increase' : 'Debt allowance'}
+                  <strong>
+                    {request.requestType === 'budget_increase'
+                      ? 'More budget'
+                      : 'Permission to owe more'}
+                  </strong>
                 </td>
-                <td>{request.amount.amountFormatted}</td>
-                <td>{request.reason}</td>
+                <td className="align-right cell-strong" data-label="Amount">
+                  {money(request.amount.amountMinor)}
+                </td>
+                <td className="cell-text">{request.reason}</td>
                 <td>
                   <StatusPill status={request.status.toUpperCase()} />
                 </td>
-                <td>{new Date(request.createdAt).toLocaleString()}</td>
+                <td data-label="Sent">{dhakaTime(request.createdAt)}</td>
               </tr>
             ))}
           </tbody>
@@ -1024,6 +1093,10 @@ export function TeacherBudgetRequests({ token }: { token: string }) {
       )}
     </Card>
   );
+}
+
+function spentMinor(budget: BudgetSummary): number {
+  return budget.spent.amountMinor - budget.refunded.amountMinor;
 }
 
 function getGreeting() {
@@ -1035,10 +1108,4 @@ function getGreeting() {
     }).format(new Date()),
   );
   return hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening';
-}
-function foodSymbol(category: string | null | undefined) {
-  const value = (category || '').toLowerCase();
-  if (value.includes('drink') || value.includes('beverage')) return '◉';
-  if (value.includes('snack') || value.includes('breakfast')) return '✦';
-  return '◒';
 }

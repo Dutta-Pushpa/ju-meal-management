@@ -1,3 +1,5 @@
+import { collectPages } from './paging';
+
 const API_BASE = (import.meta.env.VITE_API_URL || '/api').replace(/\/$/, '');
 
 export class ApiError extends Error {
@@ -15,14 +17,61 @@ export class ApiError extends Error {
 
 type RequestOptions = Omit<RequestInit, 'body'> & { body?: unknown; token?: string | null };
 
-/** Invoked whenever the API answers 401 so the app can drop the dead session. */
-let onUnauthorized: (() => void) | undefined;
+/**
+ * Told when the API turns a session away: it has ended, or its password must be
+ * changed first. The token says which session, as a late answer may belong to
+ * one that has already been replaced.
+ */
+type SessionProblem = 'ended' | 'password';
+let onSessionProblem: ((problem: SessionProblem, token: string) => void) | undefined;
 
-export function setUnauthorizedHandler(handler: (() => void) | undefined): void {
-  onUnauthorized = handler;
+export function setSessionProblemHandler(handler: typeof onSessionProblem): void {
+  onSessionProblem = handler;
+}
+
+/** Sent on `window` after every change that was saved, so counts can be brought up to date. */
+export const DATA_CHANGED = 'ju-meal-data-changed';
+
+interface Payload<T, M = { total?: number }> {
+  data?: T;
+  meta?: M;
+  error?: { message?: string; code?: string; details?: ApiError['details'] };
 }
 
 export async function api<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  return (await request<T>(path, options)).data as T;
+}
+
+/** A response whose totals (`meta`) matter as well as its rows. */
+export async function apiWithMeta<T, M>(
+  path: string,
+  options: RequestOptions = {},
+): Promise<{ data: T; meta: M }> {
+  const payload = await request<T, M>(path, options);
+  return { data: payload.data as T, meta: payload.meta as M };
+}
+
+/**
+ * Every row of a paginated list, whatever its length. `sizeParam` is the name
+ * the endpoint gives its page size.
+ */
+export function apiAll<T extends { id: number }>(
+  path: string,
+  sizeParam: 'pageSize' | 'perPage',
+  options: RequestOptions = {},
+): Promise<T[]> {
+  const separator = path.includes('?') ? '&' : '?';
+  return collectPages<T>(async (page) => {
+    const payload = await request<T[]>(`${path}${separator}${sizeParam}=100&page=${page}`, options);
+    const items = payload.data ?? [];
+    return { items, total: payload.meta?.total ?? items.length };
+  });
+}
+
+async function request<T, M = { total?: number }>(
+  path: string,
+  options: RequestOptions,
+): Promise<Payload<T, M>> {
   const { token, body, headers, ...rest } = options;
   const requestHeaders = new Headers(headers);
   requestHeaders.set('Accept', 'application/json');
@@ -38,18 +87,18 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
     });
   } catch {
     throw new ApiError(
-      'Could not connect to the API. Make sure the backend is running on port 4000.',
+      'Could not reach the server. Check your connection and try again.',
       0,
       'NETWORK_ERROR',
     );
   }
 
-  const payload = (await response.json().catch(() => ({}))) as {
-    data?: T;
-    error?: { message?: string; code?: string; details?: ApiError['details'] };
-  };
+  const payload = (await response.json().catch(() => ({}))) as Payload<T, M>;
   if (!response.ok) {
-    if (response.status === 401) onUnauthorized?.();
+    if (token && response.status === 401) onSessionProblem?.('ended', token);
+    if (token && payload.error?.code === 'PASSWORD_CHANGE_REQUIRED') {
+      onSessionProblem?.('password', token);
+    }
     throw new ApiError(
       payload.error?.message || `Request failed (${response.status}).`,
       response.status,
@@ -57,7 +106,17 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
       payload.error?.details,
     );
   }
-  return payload.data as T;
+  if (rest.method && rest.method !== 'GET') window.dispatchEvent(new Event(DATA_CHANGED));
+  return payload;
+}
+
+/** `?a=1&b=2` from the values that are set. */
+export function queryString(values: Record<string, string | number | undefined>): string {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(values)) {
+    if (value !== undefined && value !== '') query.set(key, String(value));
+  }
+  return `?${query}`;
 }
 
 export function asMessage(error: unknown): string {
@@ -76,35 +135,17 @@ export function todayInDhaka(): string {
   return `${values['year']}-${values['month']}-${values['day']}`;
 }
 
-export function money(amountPaisa: number): string {
-  return `৳${(amountPaisa / 100).toLocaleString('en-BD', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+/** The clock in Dhaka as `HH:mm`, to compare with a deadline. */
+export function dhakaClock(): string {
+  return new Intl.DateTimeFormat('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+    timeZone: 'Asia/Dhaka',
+  }).format(new Date());
 }
 
 /** Current Dhaka business month as 'YYYY-MM' (used by month inputs). */
 export function currentDhakaMonth(): string {
   return todayInDhaka().slice(0, 7);
-}
-
-/**
- * Role-only access control. Configurable per-user permissions were removed:
- * what an account may do is decided entirely by its role.
- *
- *   ADMIN  — everything, including user management and policy settings.
- *   STAFF  — day-to-day operations: locations, menus, orders and budgets.
- *   TEACHER — their own meals and budget only.
- */
-const STAFF_CAPABILITIES: string[] = [
-  'locations:manage',
-  'menu_items:manage',
-  'budgets:view',
-  'budgets:allocate',
-  'budgets:adjust',
-  'orders:cancel',
-  'orders:manage_status',
-];
-
-export function hasPermission(role: string, _permissions: string[], permission: string): boolean {
-  if (role === 'ADMIN') return true;
-  if (role === 'STAFF') return STAFF_CAPABILITIES.includes(permission);
-  return false;
 }

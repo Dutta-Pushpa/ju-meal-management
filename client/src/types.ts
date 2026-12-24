@@ -1,15 +1,4 @@
 export type Role = 'TEACHER' | 'STAFF' | 'ADMIN';
-export type Permission =
-  | 'locations:manage'
-  | 'menu_items:manage'
-  | 'budgets:view'
-  | 'budgets:allocate'
-  | 'budgets:adjust'
-  | 'orders:cancel'
-  | 'orders:manage_status'
-  | 'users:create'
-  | 'users:manage'
-  | 'settings:manage';
 export type OrderStatus = 'CONFIRMED' | 'COLLECTED' | 'DELIVERED' | 'CANCELLED';
 
 export interface User {
@@ -18,12 +7,19 @@ export interface User {
   email: string;
   role: Role;
   designation?: string | null;
-  permissions: Permission[];
   isActive: boolean;
   createdAt: string;
+  /** Set by an administrator who chose the password; the user must pick their own. */
+  mustChangePassword?: boolean;
+}
+export interface LoginResponse {
+  accessToken: string;
+  tokenType: 'Bearer';
+  expiresAt: string;
+  user: User;
 }
 export interface Money {
-  amountPaisa: number;
+  amountMinor: number;
   amountFormatted: string;
 }
 export interface Location {
@@ -32,14 +28,6 @@ export interface Location {
   nameBn: string | null;
   description: string | null;
   isActive: boolean;
-}
-export interface BudgetPeriod {
-  id: number;
-  name: string;
-  startsOn: string;
-  endsOn: string;
-  isActive: boolean;
-  createdAt?: string;
 }
 export interface MenuItem {
   id: number;
@@ -75,11 +63,13 @@ export interface BudgetSummary {
   period: { id: string; name: string; startsOn: string; endsOn: string };
   hasAllocation: boolean;
   allocated: Money;
+  cashAdded: Money;
   adjusted: Money;
   carryForward: Money;
   spent: Money;
   refunded: Money;
   available: Money;
+  debtAllowance: Money;
 }
 export interface LedgerEntry {
   id: number;
@@ -100,32 +90,62 @@ export interface StaffOrder {
   foodLocation: { id: number; name: string };
   orderDate: string;
   status: OrderStatus;
+  /** What the teacher is charged; the actual cost once it is known. */
   total: Money;
+  /** What the dishes cost when they were ordered. */
+  orderedTotal: Money;
   /** The fallback dish the teacher declared when ordering, if any. */
   alternativeItemName: string | null;
   alternativeUnitPrice: Money | null;
-  items: Array<{ name: string; quantity: number }>;
+  items: Array<{
+    name: string;
+    quantity: number;
+    unitPrice: Money;
+    lineTotal: Money;
+    notes: string | null;
+  }>;
   confirmedAt: string;
+  deliveredAt: string | null;
+  deliveredBy: string | null;
+}
+export interface LocationOrders {
+  location: { id: number; name: string };
+  teacherCount: number;
+  total: Money;
+  progress: { toCollect: number; toDeliver: number; delivered: number };
+  itemSummary: Array<{ name: string; quantity: number; toCollect: number }>;
+  orders: StaffOrder[];
 }
 export interface GroupedOrders {
   date: string;
   orderCount: number;
-  locations: Array<{
-    location: { id: number; name: string };
-    teacherCount: number;
-    total: Money;
-    itemSummary: Array<{ name: string; quantity: number }>;
-    orders: Array<{
-      id: number;
-      teacherName: string;
-      items: Array<{ name: string; quantity: number }>;
-      total: Money;
-    }>;
-  }>;
+  locations: LocationOrders[];
   dailyTotal: Money;
 }
+
+export interface RoutineStaff {
+  id: number;
+  fullName: string;
+  isActive: boolean;
+}
+export interface RoutineDay {
+  /** 0 is Sunday. */
+  weekday: number;
+  staff: RoutineStaff | null;
+}
+export interface DeliveryDay extends RoutineDay {
+  date: string;
+  isOverride: boolean;
+  note: string | null;
+}
+export interface Routine {
+  week: RoutineDay[];
+  days: DeliveryDay[];
+}
+
 export interface DailyReport {
   date: string;
+  onDuty: DeliveryDay;
   statusSummary: {
     total: number;
     pending: number;
@@ -148,72 +168,52 @@ export interface BudgetRequest {
   decidedAt: string | null;
   createdAt: string;
 }
-export interface MonthlyReportTeacher {
-  teacher: { id: number; fullName: string };
+/** One teacher's month. The parts add up: carried forward + allocated + cash + corrections - spent. */
+export interface MonthlyBudgetRow {
+  teacher: { id: number; fullName: string; email: string; isActive: boolean };
+  hasAllocation: boolean;
   allocated: Money;
+  cashAdded: Money;
   adjusted: Money;
+  /** What was left from last month, or the debt it ended with. */
   carryForward: Money;
-  spent: Money;
-  refunded: Money;
+  netSpent: Money;
   remaining: Money;
-  orders: {
-    total: number;
-    pending: number;
-    processing: number;
-    delivered: number;
-    cancelled: number;
-    deliveredSpending: Money;
-  };
+  orderCount: number;
+  debtAllowance: Money;
+}
+export type BudgetTotals = Record<
+  'carryForward' | 'allocated' | 'cashAdded' | 'adjusted' | 'netSpent' | 'remaining',
+  Money
+>;
+export interface MonthlyBudgetMeta {
+  month: { year: number; month: number; label: string; isCurrent: boolean };
+  totals: BudgetTotals;
+  /** Active teachers who have no allocation this month. */
+  withoutAllocation: number;
+  inDebt: number;
 }
 export interface MonthlyReportMonth {
   year: number;
   month: number;
   label: string;
-  teachers: MonthlyReportTeacher[];
-}
-/** One teacher in the monthly budget planning table. */
-export interface MonthlyBudgetRow {
-  teacher: { id: number; fullName: string; email: string };
-  hasAllocation: boolean;
-  /** Base allocation for the month. */
-  allocated: Money;
-  /** Net admin adjustments recorded for the month (increase or decrease). */
-  adjusted: Money;
-  /** Budget carried into the month from all previous months (may be negative). */
-  carryForward: Money;
-  spent: Money;
-  refunded: Money;
-  /** allocated + adjusted + carry - spent. Negative when the teacher overdrew. */
-  remaining: Money;
-}
-
-/** A successful (non-cancelled) order of one budget month. */
-export interface MonthTransaction {
-  id: number;
-  transactionId: string;
-  teacher: { id: number; fullName: string };
-  orderDate: string;
-  amount: Money;
-  status: string;
-}
-
-export interface AllocationHistoryMonth {
-  year: number;
-  month: number;
-  label: string;
-  totalAllocated: Money;
-  teachers: Array<{ teacherId: number; fullName: string; allocated: Money }>;
-}
-
-export interface AllocationHistory {
-  anchor: { year: number; month: number };
-  months: AllocationHistoryMonth[];
-  grandTotal: Money;
+  totals: BudgetTotals & { orders: number; cancelled: number };
+  teachers: Array<
+    MonthlyBudgetRow & {
+      orders: {
+        total: number;
+        pending: number;
+        processing: number;
+        delivered: number;
+        cancelled: number;
+      };
+    }
+  >;
 }
 export interface AppSetting {
   key: string;
   value: unknown;
   description: string | null;
   updatedBy: number | null;
-  updatedAt: string;
+  updatedAt: string | null;
 }
