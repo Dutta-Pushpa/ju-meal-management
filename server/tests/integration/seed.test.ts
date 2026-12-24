@@ -97,7 +97,7 @@ describe('seed data', () => {
   it('makes every ledger debit agree with its order total', async () => {
     const rows = await query<{ mismatches: string }>(`
       WITH debits AS (
-        SELECT order_id, SUM(amount_paisa) AS total
+        SELECT order_id, SUM(amount_minor) AS total
         FROM budget_ledger
         WHERE entry_type = 'debit'
         GROUP BY order_id
@@ -105,26 +105,26 @@ describe('seed data', () => {
       SELECT count(*)::text AS mismatches
       FROM orders o
       LEFT JOIN debits d ON d.order_id = o.id
-      WHERE COALESCE(d.total, 0) <> -o.total_paisa
+      WHERE COALESCE(d.total, 0) <> -o.total_minor
     `);
 
     expect(Number(rows[0]?.mismatches)).toBe(0);
   });
 
   it('makes every order total agree with the sum of its line items', async () => {
-    // Reconciled orders are the exception: delivery moves total_paisa to the
+    // Reconciled orders are the exception: delivery moves total_minor to the
     // actual cost, which may differ from the estimated line-item sum.
     const rows = await query<{ mismatches: string }>(`
       WITH sums AS (
-        SELECT o.id, o.total_paisa, o.actual_cost_paisa, SUM(i.line_total_paisa) AS line_sum
+        SELECT o.id, o.total_minor, o.actual_cost_minor, SUM(i.line_total_minor) AS line_sum
         FROM orders o
         JOIN order_items i ON i.order_id = o.id
-        GROUP BY o.id, o.total_paisa, o.actual_cost_paisa
+        GROUP BY o.id, o.total_minor, o.actual_cost_minor
       )
       SELECT count(*)::text AS mismatches
       FROM sums
-      WHERE line_sum <> total_paisa
-        AND (actual_cost_paisa IS NULL OR actual_cost_paisa <> total_paisa)
+      WHERE line_sum <> total_minor
+        AND (actual_cost_minor IS NULL OR actual_cost_minor <> total_minor)
     `);
 
     expect(Number(rows[0]?.mismatches)).toBe(0);
@@ -133,18 +133,18 @@ describe('seed data', () => {
   it('keeps every teacher inside the configured debt policy', async () => {
     const settings = await query<{ key: string; value: unknown }>(
       `SELECT key, value FROM app_settings
-        WHERE key IN ('negative_balance_allowed', 'max_debt_paisa')`,
+        WHERE key IN ('negative_balance_allowed', 'max_debt_minor')`,
     );
     const map = new Map(settings.map((row) => [row.key, row.value]));
     const negativeAllowed =
       map.get('negative_balance_allowed') === true ||
       map.get('negative_balance_allowed') === 'true';
-    const maxDebtPaisa = Number(map.get('max_debt_paisa') ?? 0);
+    const maxDebtMinor = Number(map.get('max_debt_minor') ?? 0);
 
     const negatives = await query<{ teacher_id: number; balance: string }>(
-      `SELECT teacher_id, SUM(amount_paisa)::text AS balance
+      `SELECT teacher_id, SUM(amount_minor)::text AS balance
          FROM budget_ledger GROUP BY teacher_id
-        HAVING SUM(amount_paisa) < 0`,
+        HAVING SUM(amount_minor) < 0`,
     );
 
     if (!negativeAllowed) {
@@ -155,7 +155,7 @@ describe('seed data', () => {
 
     // Debt enabled: overdraws are allowed up to the configured cap.
     for (const row of negatives) {
-      expect(Number(row.balance)).toBeGreaterThanOrEqual(-maxDebtPaisa);
+      expect(Number(row.balance)).toBeGreaterThanOrEqual(-maxDebtMinor);
     }
   });
 
@@ -168,7 +168,7 @@ describe('seed data', () => {
         WHERE l.teacher_id = a.teacher_id
           AND l.budget_period_id = a.budget_period_id
           AND l.entry_type = 'allocation'
-          AND l.amount_paisa = a.amount_paisa
+          AND l.amount_minor = a.amount_minor
       )
     `);
 
@@ -176,20 +176,20 @@ describe('seed data', () => {
   });
 
   it('refunds the cancelled order exactly once', async () => {
-    const cancelled = await query<{ id: number; total_paisa: number }>(
-      `SELECT id, total_paisa FROM orders WHERE status = 'CANCELLED'`,
+    const cancelled = await query<{ id: number; total_minor: number }>(
+      `SELECT id, total_minor FROM orders WHERE status = 'CANCELLED'`,
     );
 
     expect(cancelled.length).toBeGreaterThan(0);
 
     for (const order of cancelled) {
       const refunds = await query<{ total: string }>(
-        `SELECT SUM(amount_paisa)::text AS total FROM budget_ledger
+        `SELECT SUM(amount_minor)::text AS total FROM budget_ledger
          WHERE order_id = $1 AND entry_type = 'refund'`,
         [order.id],
       );
 
-      expect(Number(refunds[0]?.total)).toBe(order.total_paisa);
+      expect(Number(refunds[0]?.total)).toBe(order.total_minor);
     }
   });
 
@@ -213,12 +213,12 @@ describe('seed data', () => {
     // Repeating the seed must still leave the books consistent.
     const rows = await query<{ mismatches: string }>(`
       WITH debits AS (
-        SELECT order_id, SUM(amount_paisa) AS total
+        SELECT order_id, SUM(amount_minor) AS total
         FROM budget_ledger WHERE entry_type = 'debit' GROUP BY order_id
       )
       SELECT count(*)::text AS mismatches
       FROM orders o LEFT JOIN debits d ON d.order_id = o.id
-      WHERE COALESCE(d.total, 0) <> -o.total_paisa
+      WHERE COALESCE(d.total, 0) <> -o.total_minor
     `);
 
     expect(Number(rows[0]?.mismatches)).toBe(0);

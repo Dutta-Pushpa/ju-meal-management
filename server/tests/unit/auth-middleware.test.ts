@@ -25,6 +25,9 @@ const teacher: AuthUser = {
   email: 'teacher@juniv.edu',
   role: 'TEACHER',
   permissions: [],
+  isActive: true,
+  mustChangePassword: false,
+  createdAt: new Date('2026-01-01T00:00:00Z'),
 };
 
 const collector: AuthUser = {
@@ -33,6 +36,9 @@ const collector: AuthUser = {
   email: 'staff@juniv.edu',
   role: 'STAFF',
   permissions: [],
+  isActive: true,
+  mustChangePassword: false,
+  createdAt: new Date('2026-01-01T00:00:00Z'),
 };
 
 function run(

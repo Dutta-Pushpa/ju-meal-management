@@ -112,21 +112,12 @@ async function seedLocation(input: {
   return rows[0]!.id;
 }
 
-/** A budget period that contains today, in the application timezone. */
-async function seedPastPeriod(): Promise<void> {
-  await query(
-    `INSERT INTO budget_periods (name, starts_on, ends_on)
-     VALUES ($1, (now() AT TIME ZONE $2)::date - 120, (now() AT TIME ZONE $2)::date - 100)`,
-    [uniqueName('past-period'), TZ],
-  );
-}
-
 async function seedOrder(
   locationId: number,
   status: 'CONFIRMED' | 'COLLECTED' | 'DELIVERED' | 'CANCELLED' = 'CONFIRMED',
 ): Promise<number> {
   const rows = await query<{ id: number }>(
-    `INSERT INTO orders (teacher_id, food_location_id, order_date, status, total_paisa, cancelled_at)
+    `INSERT INTO orders (teacher_id, food_location_id, order_date, status, total_minor, cancelled_at)
      VALUES ($1, $2, (now() AT TIME ZONE $3)::date, $4, 10000,
              CASE WHEN $4 = 'CANCELLED' THEN now() ELSE NULL END)
      RETURNING id`,
@@ -162,14 +153,6 @@ beforeAll(async () => {
   managerToken = await loginToken('manager@juniv.edu');
   collectorToken = await loginToken('collector@juniv.edu');
   teacherToken = await loginToken('teacher@juniv.edu');
-
-  // One current period, shared by every test. A second overlapping period would
-  // violate the no-overlap constraint, so it is created exactly once here.
-  await query(
-    `INSERT INTO budget_periods (name, starts_on, ends_on)
-     VALUES ($1, (now() AT TIME ZONE $2)::date - 1, (now() AT TIME ZONE $2)::date + 1)`,
-    [uniqueName('current-period'), TZ],
-  );
 });
 
 afterAll(async () => {
@@ -263,17 +246,17 @@ describe('POST /api/locations', () => {
     expect(res.body.error.code).toBe('FORBIDDEN');
   });
 
-  it('allows any staff member (role-only access)', async () => {
+  it('refuses staff, who may only look', async () => {
     const res = await request(app)
       .post('/api/locations')
       .set(authHeader(collectorToken))
       .send(valid());
-    expect(res.status).toBe(201);
+    expect(res.status).toBe(403);
   });
 
-  it('allows a staff account holding locations:manage', async () => {
+  it('returns what an admin created', async () => {
     const body = valid();
-    const res = await request(app).post('/api/locations').set(authHeader(managerToken)).send(body);
+    const res = await request(app).post('/api/locations').set(authHeader(adminToken)).send(body);
 
     expect(res.status).toBe(201);
     expect(res.body.data).toMatchObject({ ...body, isActive: true });
@@ -408,7 +391,7 @@ describe('PATCH /api/locations/:id', () => {
 
     const res = await request(app)
       .patch(`/api/locations/${id}`)
-      .set(authHeader(managerToken))
+      .set(authHeader(adminToken))
       .send({ description: 'updated' });
 
     expect(res.status).toBe(200);
@@ -485,7 +468,7 @@ describe('PATCH /api/locations/:id', () => {
     expect(res.body.data.isActive).toBe(false);
   });
 
-  it('refuses to deactivate a location with orders in the current period', async () => {
+  it('refuses to deactivate a location with orders still to deliver', async () => {
     const id = await seedLocation({ name: uniqueName('Busy') });
     await seedOrder(id, 'CONFIRMED');
 
@@ -498,9 +481,10 @@ describe('PATCH /api/locations/:id', () => {
     expect(res.body.error.code).toBe('LOCATION_HAS_ACTIVE_ORDERS');
   });
 
-  it('allows deactivation when the only current order is cancelled', async () => {
-    const id = await seedLocation({ name: uniqueName('Cancelled Order') });
+  it('allows deactivation once every order is delivered or cancelled', async () => {
+    const id = await seedLocation({ name: uniqueName('Finished Orders') });
     await seedOrder(id, 'CANCELLED');
+    await seedOrder(id, 'DELIVERED');
 
     const res = await request(app)
       .patch(`/api/locations/${id}`)
@@ -540,7 +524,10 @@ describe('DELETE /api/locations/:id', () => {
   it('soft-deactivates and keeps the row', async () => {
     const id = await seedLocation({ name: uniqueName('Soft Delete') });
 
-    const res = await request(app).delete(`/api/locations/${id}`).set(authHeader(managerToken));
+    const refused = await request(app).delete(`/api/locations/${id}`).set(authHeader(managerToken));
+    expect(refused.status).toBe(403);
+
+    const res = await request(app).delete(`/api/locations/${id}`).set(authHeader(adminToken));
 
     expect(res.status).toBe(200);
     expect(res.body.data.isActive).toBe(false);
@@ -554,7 +541,7 @@ describe('DELETE /api/locations/:id', () => {
     expect(row?.is_active).toBe(false);
   });
 
-  it('refuses when the location has orders in the current period', async () => {
+  it('refuses when the location has orders still to deliver', async () => {
     const id = await seedLocation({ name: uniqueName('Delete Busy') });
     await seedOrder(id, 'CONFIRMED');
 
@@ -564,12 +551,11 @@ describe('DELETE /api/locations/:id', () => {
     expect(res.body.error.code).toBe('LOCATION_HAS_ACTIVE_ORDERS');
   });
 
-  it('allows deletion when the only order is in a past period', async () => {
+  it('allows deletion when the only open order is from a past day', async () => {
     const id = await seedLocation({ name: uniqueName('Old Orders') });
-    await seedPastPeriod();
     // Send the order date from the source rather than "today".
     await query(
-      `INSERT INTO orders (teacher_id, food_location_id, order_date, status, total_paisa)
+      `INSERT INTO orders (teacher_id, food_location_id, order_date, status, total_minor)
        VALUES ($1, $2, (now() AT TIME ZONE $3)::date - 110, 'CONFIRMED', 10000)`,
       [teacherId, id, TZ],
     );
@@ -611,7 +597,7 @@ describe('DELETE /api/locations/:id', () => {
 });
 
 describe('GET /api/locations/manage/all', () => {
-  it('requires location-management access and includes deactivated locations for managers', async () => {
+  it('is closed to teachers and shows staff the deactivated locations too', async () => {
     const activeName = uniqueName('Managed active');
     const inactiveName = uniqueName('Managed inactive');
     await seedLocation({ name: activeName });

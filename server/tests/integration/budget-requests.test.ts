@@ -56,7 +56,13 @@ async function seedUser(
   const rows = await query<{ id: number }>(
     `INSERT INTO users (full_name, email, password_hash, role, permissions)
      VALUES ($1, $2, $3, $4, $5::jsonb) RETURNING id`,
-    [email.split('@')[0], email, await hashPassword(PASSWORD, 10), role, JSON.stringify(permissions)],
+    [
+      email.split('@')[0],
+      email,
+      await hashPassword(PASSWORD, 10),
+      role,
+      JSON.stringify(permissions),
+    ],
   );
   return rows[0]!.id;
 }
@@ -92,19 +98,19 @@ describe('budget requests', () => {
     const badType = await request(app)
       .post('/api/teacher/budget-requests')
       .set(auth(teacherToken))
-      .send({ requestType: 'free_money', amountPaisa: 100, reason: 'why not' });
+      .send({ requestType: 'free_money', amountMinor: 100, reason: 'why not' });
     expect(badType.status).toBe(400);
 
     const badAmount = await request(app)
       .post('/api/teacher/budget-requests')
       .set(auth(teacherToken))
-      .send({ requestType: 'budget_increase', amountPaisa: 0, reason: 'more' });
+      .send({ requestType: 'budget_increase', amountMinor: 0, reason: 'more' });
     expect(badAmount.status).toBe(400);
 
     const noReason = await request(app)
       .post('/api/teacher/budget-requests')
       .set(auth(teacherToken))
-      .send({ requestType: 'budget_increase', amountPaisa: 100 });
+      .send({ requestType: 'budget_increase', amountMinor: 100 });
     expect(noReason.status).toBe(400);
   });
 
@@ -112,14 +118,18 @@ describe('budget requests', () => {
     const response = await request(app)
       .post('/api/teacher/budget-requests')
       .set(auth(teacherToken))
-      .send({ requestType: 'budget_increase', amountPaisa: 25000, reason: 'Guest students next week' });
+      .send({
+        requestType: 'budget_increase',
+        amountMinor: 25000,
+        reason: 'Guest students next week',
+      });
     expect(response.status).toBe(201);
     expect(response.body.data).toMatchObject({
       requestType: 'budget_increase',
       status: 'pending',
       reason: 'Guest students next week',
     });
-    expect(response.body.data.amount.amountPaisa).toBe(25000);
+    expect(response.body.data.amount.amountMinor).toBe(25000);
     expect(response.body.data.teacher.id).toBe(teacherId);
   });
 
@@ -127,11 +137,9 @@ describe('budget requests', () => {
     await request(app)
       .post('/api/teacher/budget-requests')
       .set(auth(teacher2Token))
-      .send({ requestType: 'debt_allowance', amountPaisa: 10000, reason: 'Conference week' });
+      .send({ requestType: 'debt_allowance', amountMinor: 10000, reason: 'Conference week' });
 
-    const mine = await request(app)
-      .get('/api/teacher/budget-requests')
-      .set(auth(teacherToken));
+    const mine = await request(app).get('/api/teacher/budget-requests').set(auth(teacherToken));
     expect(mine.status).toBe(200);
     expect(mine.body.data).toHaveLength(1);
     expect(mine.body.data[0].teacher.id).toBe(teacherId);
@@ -170,11 +178,11 @@ describe('budget requests', () => {
     expect(response.status).toBe(200);
     expect(response.body.data.status).toBe('rejected');
 
-    const allowance = await query<{ debt_allowance_paisa: number }>(
-      `SELECT debt_allowance_paisa FROM users WHERE id = $1`,
+    const allowance = await query<{ debt_allowance_minor: number }>(
+      `SELECT debt_allowance_minor FROM users WHERE id = $1`,
       [teacher2Id],
     );
-    expect(Number(allowance[0]!.debt_allowance_paisa)).toBe(0);
+    expect(Number(allowance[0]!.debt_allowance_minor)).toBe(0);
 
     const again = await request(app)
       .post(`/api/staff/budget-requests/${id}/decision`)
@@ -183,14 +191,14 @@ describe('budget requests', () => {
     expect(again.status).toBe(400);
   });
 
-  it('approving a budget increase writes a signed adjustment for the current month', async () => {
+  it('approving a budget increase adds cash to the current month', async () => {
     const { year, month } = currentDhakaMonth();
-    const before = await query<{ amount_paisa: number }>(
-      `SELECT COALESCE(sum(amount_paisa), 0)::bigint AS amount_paisa FROM budget_ledger
+    const before = await query<{ amount_minor: number }>(
+      `SELECT COALESCE(sum(amount_minor), 0)::bigint AS amount_minor FROM budget_ledger
         WHERE teacher_id = $1 AND year = $2 AND month = $3`,
       [teacherId, year, month],
     );
-    const beforePaisa = Number(before[0]!.amount_paisa);
+    const beforeMinor = Number(before[0]!.amount_minor);
 
     const list = await query<{ id: number }>(
       `SELECT id FROM budget_requests WHERE teacher_id = $1 AND request_type = 'budget_increase'`,
@@ -205,27 +213,27 @@ describe('budget requests', () => {
     expect(response.body.data.status).toBe('approved');
     expect(response.body.data.decidedBy.id).not.toBeNull();
 
-    const after = await query<{ amount_paisa: number }>(
-      `SELECT COALESCE(sum(amount_paisa), 0)::bigint AS amount_paisa FROM budget_ledger
+    const after = await query<{ amount_minor: number }>(
+      `SELECT COALESCE(sum(amount_minor), 0)::bigint AS amount_minor FROM budget_ledger
         WHERE teacher_id = $1 AND year = $2 AND month = $3`,
       [teacherId, year, month],
     );
-    expect(Number(after[0]!.amount_paisa)).toBe(beforePaisa + 25000);
+    expect(Number(after[0]!.amount_minor)).toBe(beforeMinor + 25000);
 
-    const adjustment = await query<{ entry_type: string; amount_paisa: number }>(
-      `SELECT entry_type, amount_paisa FROM budget_ledger
-        WHERE teacher_id = $1 AND year = $2 AND month = $3 AND entry_type = 'adjustment'`,
+    const cash = await query<{ entry_type: string; amount_minor: number }>(
+      `SELECT entry_type, amount_minor FROM budget_ledger
+        WHERE teacher_id = $1 AND year = $2 AND month = $3 AND entry_type = 'topup'`,
       [teacherId, year, month],
     );
-    expect(adjustment).toHaveLength(1);
-    expect(Number(adjustment[0]!.amount_paisa)).toBe(25000);
+    expect(cash).toHaveLength(1);
+    expect(Number(cash[0]!.amount_minor)).toBe(25000);
   });
 
   it('approving a debt allowance raises the personal debt headroom', async () => {
     await request(app)
       .post('/api/teacher/budget-requests')
       .set(auth(teacher2Token))
-      .send({ requestType: 'debt_allowance', amountPaisa: 15000, reason: 'Second allowance' });
+      .send({ requestType: 'debt_allowance', amountMinor: 15000, reason: 'Second allowance' });
     const list = await query<{ id: number }>(
       `SELECT id FROM budget_requests WHERE teacher_id = $1 AND request_type = 'debt_allowance' AND status = 'pending'`,
       [teacher2Id],
@@ -237,11 +245,11 @@ describe('budget requests', () => {
       .send({ decision: 'approved' });
     expect(response.status).toBe(200);
 
-    const allowance = await query<{ debt_allowance_paisa: number }>(
-      `SELECT debt_allowance_paisa FROM users WHERE id = $1`,
+    const allowance = await query<{ debt_allowance_minor: number }>(
+      `SELECT debt_allowance_minor FROM users WHERE id = $1`,
       [teacher2Id],
     );
-    expect(Number(allowance[0]!.debt_allowance_paisa)).toBe(15000);
+    expect(Number(allowance[0]!.debt_allowance_minor)).toBe(15000);
   });
 
   it('returns 404 for an unknown request id', async () => {

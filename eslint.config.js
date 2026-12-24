@@ -63,7 +63,7 @@ export default tseslint.config(
   },
 
   {
-    files: ['**/*.test.ts'],
+    files: ['**/*.test.ts', '**/tests/helpers/*.ts'],
     rules: {
       '@typescript-eslint/no-non-null-assertion': 'off',
       // Supertest types a parsed response body as `any`, and asserting on that
@@ -72,6 +72,7 @@ export default tseslint.config(
       '@typescript-eslint/no-unsafe-member-access': 'off',
       '@typescript-eslint/no-unsafe-assignment': 'off',
       '@typescript-eslint/no-unsafe-argument': 'off',
+      '@typescript-eslint/no-unsafe-call': 'off',
     },
   },
 

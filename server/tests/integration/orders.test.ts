@@ -104,7 +104,7 @@ beforeAll(async () => {
   locationId = locations.find((location) => location.name === 'Order location')!.id;
   secondLocationId = locations.find((location) => location.name === 'Other location')!.id;
   await query(
-    `INSERT INTO menu_items (food_location_id, name, price_paisa)
+    `INSERT INTO menu_items (food_location_id, name, price_minor)
      VALUES ($1, 'Meal', 1000), ($2, 'Other meal', 2000)`,
     [locationId, secondLocationId],
   );
@@ -116,12 +116,12 @@ beforeAll(async () => {
   // Monthly allocation for the order's calendar month; the debit from order
   // placement is keyed to the same year/month.
   await query(
-    `INSERT INTO budget_monthly_allocations (teacher_id, year, month, allocated_paisa, created_by)
+    `INSERT INTO budget_monthly_allocations (teacher_id, year, month, allocated_minor, created_by)
      VALUES ($1, 2092, 1, 1500, $2)`,
     [teacherId, adminId],
   );
   await query(
-    `INSERT INTO budget_ledger (teacher_id, year, month, entry_type, amount_paisa, reason, created_by)
+    `INSERT INTO budget_ledger (teacher_id, year, month, entry_type, amount_minor, reason, created_by)
      VALUES ($1, 2092, 1, 'allocation', 1500, 'test allocation', $2)`,
     [teacherId, adminId],
   );
@@ -138,16 +138,16 @@ describe('POST /api/orders', () => {
       orderDate: '2092-01-02',
       foodLocationId: locationId,
       idempotencyKey: 'stable-order-key',
-      totalPaisa: 1,
+      totalMinor: 1,
       items: [{ menuItemId: itemId, quantity: 1, notes: 'less spicy' }],
     };
     const created = await request(app).post('/api/orders').set(auth(teacherToken)).send(body);
     expect(created.status).toBe(201);
-    expect(created.body.data.total).toEqual({ amountPaisa: 1000, amountFormatted: '৳10.00' });
+    expect(created.body.data.total).toEqual({ amountMinor: 1000, amountFormatted: '৳10.00' });
     expect(created.body.data.items[0]).toMatchObject({
       name: 'Meal',
       quantity: 1,
-      unitPrice: { amountPaisa: 1000 },
+      unitPrice: { amountMinor: 1000 },
     });
 
     const staffList = await request(app)
@@ -156,7 +156,12 @@ describe('POST /api/orders', () => {
       )
       .set(auth(staffToken));
     expect(staffList.status).toBe(200);
-    expect(staffList.body.meta).toEqual({ total: 1, page: 1, pageSize: 5 });
+    expect(staffList.body.meta).toEqual({
+      total: 1,
+      page: 1,
+      pageSize: 5,
+      totalAmount: { amountMinor: 1000, amountFormatted: '৳10.00' },
+    });
     expect(staffList.body.data[0]).toMatchObject({
       teacher: { id: teacherId },
       foodLocation: { id: locationId },
@@ -172,19 +177,19 @@ describe('POST /api/orders', () => {
       locations: [
         {
           teacherCount: 1,
-          total: { amountPaisa: 1000 },
+          total: { amountMinor: 1000 },
           itemSummary: [{ name: 'Meal', quantity: 1 }],
         },
       ],
-      dailyTotal: { amountPaisa: 1000 },
+      dailyTotal: { amountMinor: 1000 },
     });
     const daily = await request(app)
       .get('/api/staff/reports/daily?date=2092-01-02')
       .set(auth(staffToken));
     expect(daily.status).toBe(200);
     expect(daily.body.data).toMatchObject({
-      locations: [{ location: { id: locationId }, orderCount: 1, total: { amountPaisa: 1000 } }],
-      dailyTotal: { amountPaisa: 1000 },
+      locations: [{ location: { id: locationId }, orderCount: 1, total: { amountMinor: 1000 } }],
+      dailyTotal: { amountMinor: 1000 },
     });
     const budgetReport = await request(app)
       .get('/api/staff/budgets/monthly?year=2092&month=1')
@@ -194,9 +199,9 @@ describe('POST /api/orders', () => {
       (row: { teacher: { id: number } }) => row.teacher.id === teacherId,
     );
     expect(teacherRow).toMatchObject({
-      allocated: { amountPaisa: 1500 },
-      spent: { amountPaisa: 1000 },
-      remaining: { amountPaisa: 500 },
+      allocated: { amountMinor: 1500 },
+      spent: { amountMinor: 1000 },
+      remaining: { amountMinor: 500 },
     });
     const teacherDenied = await request(app)
       .get('/api/staff/orders?date=2092-01-02')
@@ -207,7 +212,7 @@ describe('POST /api/orders', () => {
         .status,
     ).toBe(403);
 
-    await query('UPDATE menu_items SET price_paisa = 1200 WHERE id = $1', [itemId]);
+    await query('UPDATE menu_items SET price_minor = 1200 WHERE id = $1', [itemId]);
     const replay = await request(app)
       .post('/api/orders')
       .set(auth(teacherToken))
@@ -217,7 +222,7 @@ describe('POST /api/orders', () => {
       });
     expect(replay.status).toBe(200);
     expect(replay.body.data.id).toBe(created.body.data.id);
-    expect(replay.body.data.total.amountPaisa).toBe(1000);
+    expect(replay.body.data.total.amountMinor).toBe(1000);
     expect(await query('SELECT id FROM orders')).toHaveLength(1);
     expect(await query("SELECT id FROM budget_ledger WHERE entry_type = 'debit'")).toHaveLength(1);
 
@@ -342,6 +347,18 @@ describe('POST /api/orders', () => {
         items: [{ menuItemId: itemId, quantity: 1 }],
       });
     expect(trackedOrder.status).toBe(201);
+    // Items can be tracked one by one while the order itself is still open.
+    const itemIdForStatus = trackedOrder.body.data.items[0].id as number;
+    const collectedItem = await request(app)
+      .patch(`/api/staff/order-items/${itemIdForStatus}/status`)
+      .set(auth(staffToken))
+      .send({ status: 'COLLECTED' });
+    expect(collectedItem.status).toBe(200);
+    const deliveredItem = await request(app)
+      .patch(`/api/staff/order-items/${itemIdForStatus}/status`)
+      .set(auth(staffToken))
+      .send({ status: 'DELIVERED' });
+    expect(deliveredItem.status).toBe(200);
     const managed = await request(app)
       .patch(`/api/staff/orders/${trackedOrder.body.data.id}/status`)
       .set(auth(staffToken))
@@ -360,17 +377,6 @@ describe('POST /api/orders', () => {
     expect(backward.status).toBe(422);
     expect(backward.body.error.code).toBe('INVALID_STATUS_TRANSITION');
 
-    const itemIdForStatus = trackedOrder.body.data.items[0].id as number;
-    const collectedItem = await request(app)
-      .patch(`/api/staff/order-items/${itemIdForStatus}/status`)
-      .set(auth(staffToken))
-      .send({ status: 'COLLECTED' });
-    expect(collectedItem.status).toBe(200);
-    const deliveredItem = await request(app)
-      .patch(`/api/staff/order-items/${itemIdForStatus}/status`)
-      .set(auth(staffToken))
-      .send({ status: 'DELIVERED' });
-    expect(deliveredItem.status).toBe(200);
     const teacherStatusDenied = await request(app)
       .patch(`/api/staff/orders/${trackedOrder.body.data.id}/status`)
       .set(auth(teacherToken))
@@ -385,12 +391,12 @@ describe('POST /api/orders', () => {
     // Fresh teacher with a 1000 taka allocation for 2092-01.
     const newTeacherId = await seedUser('reconcile-teacher@juniv.edu', 'TEACHER');
     await query(
-      `INSERT INTO budget_monthly_allocations (teacher_id, year, month, allocated_paisa, created_by)
+      `INSERT INTO budget_monthly_allocations (teacher_id, year, month, allocated_minor, created_by)
        VALUES ($1, 2092, 1, 100000, (SELECT id FROM users WHERE email = 'order-admin@juniv.edu'))`,
       [newTeacherId],
     );
     await query(
-      `INSERT INTO budget_ledger (teacher_id, year, month, entry_type, amount_paisa, reason, created_by)
+      `INSERT INTO budget_ledger (teacher_id, year, month, entry_type, amount_minor, reason, created_by)
        VALUES ($1, 2092, 1, 'allocation', 100000, 'test allocation',
                (SELECT id FROM users WHERE email = 'order-admin@juniv.edu'))`,
       [newTeacherId],
@@ -398,7 +404,7 @@ describe('POST /api/orders', () => {
     const reconcilerToken = await login('reconcile-teacher@juniv.edu');
 
     // The teacher declares a fallback dish with the order. "Meal" costs 1200
-    // paisa after the first test's price update.
+    // minor units after the first test's price update.
     const created = await request(app)
       .post('/api/orders')
       .set(auth(reconcilerToken))
@@ -408,10 +414,10 @@ describe('POST /api/orders', () => {
         idempotencyKey: 'reconcile-cheaper',
         items: [{ menuItemId: itemId, quantity: 1 }],
         alternativeItemName: 'Veg Tehari',
-        alternativeUnitPricePaisa: 800,
+        alternativeUnitPriceMinor: 800,
       });
     expect(created.status).toBe(201);
-    expect(created.body.data.total.amountPaisa).toBe(1200);
+    expect(created.body.data.total.amountMinor).toBe(1200);
 
     // The estimated total is debited immediately at placement (decision B).
     const placementDebits = await query<{ id: number }>(
@@ -429,27 +435,30 @@ describe('POST /api/orders', () => {
     const delivered = await request(app)
       .patch(`/api/staff/orders/${created.body.data.id}/status`)
       .set(auth(staffToken))
-      .send({ status: 'DELIVERED', actualCostPaisa: 700, alternativeItemName: 'Egg Khichuri' });
+      .send({ status: 'DELIVERED', actualCostMinor: 700, alternativeItemName: 'Egg Khichuri' });
     expect(delivered.status).toBe(200);
 
-    const entries = await query<{ entry_type: string; amount_paisa: number }>(
-      `SELECT entry_type, amount_paisa FROM budget_ledger
+    const entries = await query<{ entry_type: string; amount_minor: number }>(
+      `SELECT entry_type, amount_minor FROM budget_ledger
         WHERE teacher_id = $1 AND order_id = $2 ORDER BY id`,
       [newTeacherId, created.body.data.id],
     );
-    expect(entries.map((entry) => [entry.entry_type, Number(entry.amount_paisa)])).toEqual([
+    expect(entries.map((entry) => [entry.entry_type, Number(entry.amount_minor)])).toEqual([
       ['debit', -1200],
       ['refund', 500],
     ]);
 
     const orderRow = (
-      await query<{ total_paisa: number; actual_cost_paisa: number; alternative_item_name: string }>(
-        `SELECT total_paisa, actual_cost_paisa, alternative_item_name FROM orders WHERE id = $1`,
-        [created.body.data.id],
-      )
+      await query<{
+        total_minor: number;
+        actual_cost_minor: number;
+        alternative_item_name: string;
+      }>(`SELECT total_minor, actual_cost_minor, alternative_item_name FROM orders WHERE id = $1`, [
+        created.body.data.id,
+      ])
     )[0]!;
-    expect(Number(orderRow.total_paisa)).toBe(700);
-    expect(Number(orderRow.actual_cost_paisa)).toBe(700);
+    expect(Number(orderRow.total_minor)).toBe(700);
+    expect(Number(orderRow.actual_cost_minor)).toBe(700);
     expect(orderRow.alternative_item_name).toBe('Egg Khichuri');
 
     // Delivering without an actual cost keeps the estimate and books nothing new.
@@ -480,13 +489,13 @@ describe('POST /api/orders', () => {
       ),
     ).toHaveLength(0);
     const secondRow = (
-      await query<{ total_paisa: number; actual_cost_paisa: number | null }>(
-        `SELECT total_paisa, actual_cost_paisa FROM orders WHERE id = $1`,
+      await query<{ total_minor: number; actual_cost_minor: number | null }>(
+        `SELECT total_minor, actual_cost_minor FROM orders WHERE id = $1`,
         [second.body.data.id],
       )
     )[0]!;
-    expect(Number(secondRow.total_paisa)).toBe(1200);
-    expect(Number(secondRow.actual_cost_paisa)).toBe(1200);
+    expect(Number(secondRow.total_minor)).toBe(1200);
+    expect(Number(secondRow.actual_cost_minor)).toBe(1200);
 
     // A costlier delivery debits the difference instead.
     const third = await request(app)
@@ -506,20 +515,19 @@ describe('POST /api/orders', () => {
     const deliveredCostlier = await request(app)
       .patch(`/api/staff/orders/${third.body.data.id}/status`)
       .set(auth(staffToken))
-      .send({ status: 'DELIVERED', actualCostPaisa: 2000 });
+      .send({ status: 'DELIVERED', actualCostMinor: 2000 });
     expect(deliveredCostlier.status).toBe(200);
-    const costlierEntries = await query<{ entry_type: string; amount_paisa: number }>(
-      `SELECT entry_type, amount_paisa FROM budget_ledger
+    const costlierEntries = await query<{ entry_type: string; amount_minor: number }>(
+      `SELECT entry_type, amount_minor FROM budget_ledger
         WHERE teacher_id = $1 AND order_id = $2 AND entry_type = 'debit' ORDER BY id`,
       [newTeacherId, third.body.data.id],
     );
-    expect(costlierEntries.map((entry) => Number(entry.amount_paisa))).toEqual([-1200, -800]);
+    expect(costlierEntries.map((entry) => Number(entry.amount_minor))).toEqual([-1200, -800]);
     const thirdRow = (
-      await query<{ total_paisa: number }>(
-        `SELECT total_paisa FROM orders WHERE id = $1`,
-        [third.body.data.id],
-      )
+      await query<{ total_minor: number }>(`SELECT total_minor FROM orders WHERE id = $1`, [
+        third.body.data.id,
+      ])
     )[0]!;
-    expect(Number(thirdRow.total_paisa)).toBe(2000);
+    expect(Number(thirdRow.total_minor)).toBe(2000);
   });
 });

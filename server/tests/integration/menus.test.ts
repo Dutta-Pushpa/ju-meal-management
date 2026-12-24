@@ -111,9 +111,9 @@ describe('GET /api/locations/:id/menu', () => {
     expect(response.status).toBe(401);
   });
 
-  it('returns available active items with paisa and formatted prices', async () => {
+  it('returns available active items with minor units and formatted prices', async () => {
     await query(
-      `INSERT INTO menu_items (food_location_id, name, category, price_paisa)
+      `INSERT INTO menu_items (food_location_id, name, category, price_minor)
        VALUES ($1, 'Soup', 'lunch', 1250), ($1, 'Hidden', 'lunch', 500), ($1, 'Inactive', 'lunch', 600)`,
       [locationId],
     );
@@ -128,7 +128,7 @@ describe('GET /api/locations/:id/menu', () => {
     expect(response.body.data.items).toEqual([
       expect.objectContaining({
         name: 'Soup',
-        price: { amountPaisa: 1250, amountFormatted: '৳12.50' },
+        price: { amountMinor: 1250, amountFormatted: '৳12.50' },
         isAvailable: true,
       }),
     ]);
@@ -148,7 +148,7 @@ describe('GET /api/locations/:id/menu', () => {
 
 describe('menu item administration', () => {
   it('allows an admin and any staff member (role-only access), and rejects other callers', async () => {
-    const body = { foodLocationId: locationId, name: unique('Item'), pricePaisa: 9000 };
+    const body = { foodLocationId: locationId, name: unique('Item'), priceMinor: 9000 };
     const denied = await request(app)
       .post('/api/staff/menu-items')
       .set(auth(teacherToken))
@@ -165,7 +165,7 @@ describe('menu item administration', () => {
     expect(created.body.data).toMatchObject({
       foodLocationId: locationId,
       name: body.name,
-      price: { amountPaisa: 9000 },
+      price: { amountMinor: 9000 },
       isActive: true,
     });
   });
@@ -177,7 +177,7 @@ describe('menu item administration', () => {
       .send({
         foodLocationId: locationId,
         name: unique('Bad price'),
-        pricePaisa: 0,
+        priceMinor: 0,
       });
     expect(invalidPrice.status).toBe(400);
 
@@ -191,7 +191,7 @@ describe('menu item administration', () => {
       .send({
         foodLocationId: inactiveLocation[0]!.id,
         name: unique('Bad location'),
-        pricePaisa: 1000,
+        priceMinor: 1000,
       });
     expect(invalidLocation.status).toBe(404);
   });
@@ -204,17 +204,17 @@ describe('menu item administration', () => {
         foodLocationId: locationId,
         name: unique('Snapshot meal'),
         category: 'lunch',
-        pricePaisa: 1000,
+        priceMinor: 1000,
       });
     const itemId = created.body.data.id as number;
     const order = await query<{ id: number }>(
-      `INSERT INTO orders (teacher_id, food_location_id, order_date, total_paisa)
+      `INSERT INTO orders (teacher_id, food_location_id, order_date, total_minor)
        VALUES ($1, $2, current_date, 1000) RETURNING id`,
       [teacherId, locationId],
     );
     await query(
       `INSERT INTO order_items (order_id, menu_item_id, item_name_snapshot,
-       unit_price_paisa_snapshot, quantity, line_total_paisa)
+       unit_price_minor_snapshot, quantity, line_total_minor)
        VALUES ($1, $2, 'Snapshot meal', 1000, 1, 1000)`,
       [order[0]!.id, itemId],
     );
@@ -222,16 +222,16 @@ describe('menu item administration', () => {
     const updated = await request(app)
       .patch(`/api/staff/menu-items/${itemId}`)
       .set(auth(managerToken))
-      .send({ name: 'Renamed meal', pricePaisa: 1500 });
+      .send({ name: 'Renamed meal', priceMinor: 1500 });
     expect(updated.status).toBe(200);
     expect(updated.body.data).toMatchObject({ name: 'Renamed meal', category: 'lunch' });
-    const snapshot = await query<{ item_name_snapshot: string; unit_price_paisa_snapshot: number }>(
-      `SELECT item_name_snapshot, unit_price_paisa_snapshot FROM order_items WHERE order_id = $1`,
+    const snapshot = await query<{ item_name_snapshot: string; unit_price_minor_snapshot: number }>(
+      `SELECT item_name_snapshot, unit_price_minor_snapshot FROM order_items WHERE order_id = $1`,
       [order[0]!.id],
     );
     expect(snapshot[0]).toEqual({
       item_name_snapshot: 'Snapshot meal',
-      unit_price_paisa_snapshot: 1000,
+      unit_price_minor_snapshot: 1000,
     });
   });
 
@@ -242,7 +242,7 @@ describe('menu item administration', () => {
       .send({
         foodLocationId: locationId,
         name: unique('Deactivate me'),
-        pricePaisa: 7000,
+        priceMinor: 7000,
       });
     const id = created.body.data.id as number;
     const first = await request(app).delete(`/api/staff/menu-items/${id}`).set(auth(adminToken));
@@ -259,7 +259,7 @@ describe('GET /api/staff/menu-items', () => {
     const active = unique('Managed active item');
     const inactive = unique('Managed inactive item');
     await query(
-      `INSERT INTO menu_items (food_location_id, name, price_paisa, is_available, is_active)
+      `INSERT INTO menu_items (food_location_id, name, price_minor, is_available, is_active)
        VALUES ($1, $2, 2500, true, true), ($1, $3, 3500, false, false)`,
       [locationId, active, inactive],
     );
@@ -274,7 +274,7 @@ describe('GET /api/staff/menu-items', () => {
     expect(response.body.data.find((item: { name: string }) => item.name === active)).toMatchObject(
       {
         location: { id: locationId },
-        price: { amountPaisa: 2500 },
+        price: { amountMinor: 2500 },
       },
     );
   });

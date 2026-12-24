@@ -1,7 +1,8 @@
 import { Client, Pool } from 'pg';
-// The int8 parser is process-wide; importing it here makes the test pool return
-// money as numbers, exactly as the application pool does.
+// The parsers are process-wide; importing them here makes the test pool return
+// money as numbers and dates as strings, exactly as the application pool does.
 import '../../src/db/int8.js';
+import '../../src/db/date.js';
 
 /**
  * Test database access.
@@ -159,8 +160,8 @@ export async function truncateAll(): Promise<void> {
        'Latest clock time (Dhaka business time) an order may be cancelled. Enforced by the backend.'),
       ('negative_balance_allowed', 'false',
        'Whether a teacher may place orders that push their remaining balance below zero.'),
-      ('max_debt_paisa', '0',
-       'Maximum permitted outstanding debt in paisa when negative balance is allowed. Zero means no debt permitted.'),
+      ('max_debt_minor', '0',
+       'Maximum permitted outstanding debt in minor units when negative balance is allowed. Zero means no debt permitted.'),
       ('max_additional_orders', '0',
        'Maximum number of additional orders a teacher may place beyond their balance when debt is allowed. Zero means no additional orders permitted.')
     ON CONFLICT (key) DO NOTHING

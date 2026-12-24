@@ -36,7 +36,7 @@ beforeAll(async () => {
   );
 
   await query(
-    `INSERT INTO menu_items (id, food_location_id, name, price_paisa) VALUES
+    `INSERT INTO menu_items (id, food_location_id, name, price_minor) VALUES
        (1, 1, 'Chicken Meal', 15000),
        (2, 1, 'Fish Meal', 18000)`,
   );
@@ -123,7 +123,7 @@ describe('menu_items', () => {
     await expect(
       inTransaction((c) =>
         c.query(
-          `INSERT INTO menu_items (food_location_id, name, price_paisa) VALUES (1, 'Free', 0)`,
+          `INSERT INTO menu_items (food_location_id, name, price_minor) VALUES (1, 'Free', 0)`,
         ),
       ),
     ).rejects.toThrow(/menu_items_price_positive_check/);
@@ -157,14 +157,14 @@ describe('budget_periods', () => {
 describe('budget_allocations', () => {
   it('allows only one allocation per teacher per period', async () => {
     await query(
-      `INSERT INTO budget_allocations (teacher_id, budget_period_id, amount_paisa, created_by)
+      `INSERT INTO budget_allocations (teacher_id, budget_period_id, amount_minor, created_by)
        VALUES (3, 1, 70000, 1)`,
     );
 
     await expect(
       inTransaction((c) =>
         c.query(
-          `INSERT INTO budget_allocations (teacher_id, budget_period_id, amount_paisa, created_by)
+          `INSERT INTO budget_allocations (teacher_id, budget_period_id, amount_minor, created_by)
            VALUES (3, 1, 90000, 1)`,
         ),
       ),
@@ -177,7 +177,7 @@ describe('budget_ledger', () => {
     await expect(
       inTransaction((c) =>
         c.query(
-          `INSERT INTO budget_ledger (teacher_id, budget_period_id, entry_type, amount_paisa, created_by)
+          `INSERT INTO budget_ledger (teacher_id, budget_period_id, entry_type, amount_minor, created_by)
            VALUES (3, 1, 'mystery', 100, 1)`,
         ),
       ),
@@ -188,7 +188,7 @@ describe('budget_ledger', () => {
     await expect(
       inTransaction((c) =>
         c.query(
-          `INSERT INTO budget_ledger (teacher_id, budget_period_id, entry_type, amount_paisa, reason, created_by)
+          `INSERT INTO budget_ledger (teacher_id, budget_period_id, entry_type, amount_minor, reason, created_by)
            VALUES (3, 1, 'adjustment', -100, NULL, 1)`,
         ),
       ),
@@ -199,7 +199,7 @@ describe('budget_ledger', () => {
     await expect(
       inTransaction((c) =>
         c.query(
-          `INSERT INTO budget_ledger (teacher_id, budget_period_id, entry_type, amount_paisa, created_by)
+          `INSERT INTO budget_ledger (teacher_id, budget_period_id, entry_type, amount_minor, created_by)
            VALUES (3, 1, 'debit', 0, 3)`,
         ),
       ),
@@ -208,13 +208,13 @@ describe('budget_ledger', () => {
 
   it('refuses to update an existing entry', async () => {
     await query(
-      `INSERT INTO budget_ledger (teacher_id, budget_period_id, entry_type, amount_paisa, created_by)
+      `INSERT INTO budget_ledger (teacher_id, budget_period_id, entry_type, amount_minor, created_by)
        VALUES (3, 1, 'allocation', 70000, 1)`,
     );
 
     await expect(
       inTransaction((c) =>
-        c.query(`UPDATE budget_ledger SET amount_paisa = 999999 WHERE teacher_id = 3`),
+        c.query(`UPDATE budget_ledger SET amount_minor = 999999 WHERE teacher_id = 3`),
       ),
     ).rejects.toThrow(/append-only/);
   });
@@ -229,13 +229,13 @@ describe('budget_ledger', () => {
 describe('orders and order_items', () => {
   beforeAll(async () => {
     await query(
-      `INSERT INTO orders (id, teacher_id, food_location_id, order_date, status, total_paisa, confirmed_at)
+      `INSERT INTO orders (id, teacher_id, food_location_id, order_date, status, total_minor, confirmed_at)
        VALUES (1, 3, 1, '2026-10-15', 'CONFIRMED', 30000, $1)`,
       [NOW],
     );
 
     await query(
-      `INSERT INTO order_items (order_id, menu_item_id, item_name_snapshot, unit_price_paisa_snapshot, quantity, line_total_paisa)
+      `INSERT INTO order_items (order_id, menu_item_id, item_name_snapshot, unit_price_minor_snapshot, quantity, line_total_minor)
        VALUES (1, 1, 'Chicken Meal', 15000, 2, 30000)`,
     );
 
@@ -253,7 +253,7 @@ describe('orders and order_items', () => {
     await expect(
       inTransaction((c) =>
         c.query(
-          `INSERT INTO order_items (order_id, menu_item_id, item_name_snapshot, unit_price_paisa_snapshot, quantity, line_total_paisa)
+          `INSERT INTO order_items (order_id, menu_item_id, item_name_snapshot, unit_price_minor_snapshot, quantity, line_total_minor)
            VALUES (1, 2, 'Fish Meal', 18000, 1, 99999)`,
         ),
       ),
@@ -264,7 +264,7 @@ describe('orders and order_items', () => {
     await expect(
       inTransaction((c) =>
         c.query(
-          `INSERT INTO order_items (order_id, menu_item_id, item_name_snapshot, unit_price_paisa_snapshot, quantity, line_total_paisa)
+          `INSERT INTO order_items (order_id, menu_item_id, item_name_snapshot, unit_price_minor_snapshot, quantity, line_total_minor)
            VALUES (1, 2, 'Fish Meal', 18000, 0, 0)`,
         ),
       ),
@@ -286,7 +286,7 @@ describe('orders and order_items', () => {
 
   it('prevents a duplicate order from the same idempotency key', async () => {
     await query(
-      `INSERT INTO orders (teacher_id, food_location_id, order_date, status, total_paisa, confirmed_at, idempotency_key)
+      `INSERT INTO orders (teacher_id, food_location_id, order_date, status, total_minor, confirmed_at, idempotency_key)
        VALUES (4, 1, '2026-10-15', 'CONFIRMED', 10000, $1, 'retry-key-1')`,
       [NOW],
     );
@@ -294,7 +294,7 @@ describe('orders and order_items', () => {
     await expect(
       inTransaction((c) =>
         c.query(
-          `INSERT INTO orders (teacher_id, food_location_id, order_date, status, total_paisa, confirmed_at, idempotency_key)
+          `INSERT INTO orders (teacher_id, food_location_id, order_date, status, total_minor, confirmed_at, idempotency_key)
            VALUES (4, 1, '2026-10-15', 'CONFIRMED', 10000, $1, 'retry-key-1')`,
           [NOW],
         ),
@@ -306,7 +306,7 @@ describe('orders and order_items', () => {
     await expect(
       inTransaction((c) =>
         c.query(
-          `INSERT INTO orders (teacher_id, food_location_id, order_date, status, total_paisa, confirmed_at)
+          `INSERT INTO orders (teacher_id, food_location_id, order_date, status, total_minor, confirmed_at)
            VALUES (4, 1, '2026-10-15', 'CONFIRMED', 10000, $1)`,
           [NOW],
         ),
@@ -317,13 +317,13 @@ describe('orders and order_items', () => {
   it('keeps a historical order readable after the menu item is deactivated', async () => {
     await query(`UPDATE menu_items SET is_active = false, is_available = false WHERE id = 1`);
 
-    const rows = await query<{ item_name_snapshot: string; unit_price_paisa_snapshot: number }>(
-      'SELECT item_name_snapshot, unit_price_paisa_snapshot FROM order_items WHERE order_id = 1',
+    const rows = await query<{ item_name_snapshot: string; unit_price_minor_snapshot: number }>(
+      'SELECT item_name_snapshot, unit_price_minor_snapshot FROM order_items WHERE order_id = 1',
     );
 
     // The snapshot is untouched by the menu change.
     expect(rows[0]?.item_name_snapshot).toBe('Chicken Meal');
-    expect(rows[0]?.unit_price_paisa_snapshot).toBe(15000);
+    expect(rows[0]?.unit_price_minor_snapshot).toBe(15000);
 
     await query(`UPDATE menu_items SET is_active = true, is_available = true WHERE id = 1`);
   });
@@ -339,7 +339,7 @@ describe('app_settings', () => {
     expect(keys).toContain('order_placement_deadline');
     expect(keys).toContain('order_cancellation_deadline');
     expect(keys).toContain('negative_balance_allowed');
-    expect(keys).toContain('max_debt_paisa');
+    expect(keys).toContain('max_debt_minor');
     expect(keys).toContain('max_additional_orders');
 
     const deadline = rows.find((row) => row.key === 'order_placement_deadline');

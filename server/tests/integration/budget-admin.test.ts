@@ -42,8 +42,7 @@ const silentLogger = {
 let app: Express;
 let db: Database;
 let adminToken: string;
-let allocatorToken: string;
-let adjusterToken: string;
+let staffToken: string;
 let teacherToken: string;
 let teacherId: number;
 let teacher2Id: number;
@@ -66,7 +65,13 @@ async function seedUser(
   const rows = await query<{ id: number }>(
     `INSERT INTO users (full_name, email, password_hash, role, permissions)
      VALUES ($1, $2, $3, $4, $5::jsonb) RETURNING id`,
-    [email.split('@')[0], email, await hashPassword(PASSWORD, 10), role, JSON.stringify(permissions)],
+    [
+      email.split('@')[0],
+      email,
+      await hashPassword(PASSWORD, 10),
+      role,
+      JSON.stringify(permissions),
+    ],
   );
   return rows[0]!.id;
 }
@@ -94,12 +99,12 @@ async function insertLedger(
   year: number,
   month: number,
   entryType: 'debit' | 'refund',
-  amountPaisa: number,
+  amountMinor: number,
 ) {
   await query(
-    `INSERT INTO budget_ledger (teacher_id, year, month, entry_type, amount_paisa, reason, created_by)
+    `INSERT INTO budget_ledger (teacher_id, year, month, entry_type, amount_minor, reason, created_by)
      VALUES ($1, $2, $3, $4, $5, $6, $1)`,
-    [teacher, year, month, entryType, amountPaisa, 'test entry'],
+    [teacher, year, month, entryType, amountMinor, 'test entry'],
   );
 }
 
@@ -108,18 +113,18 @@ beforeAll(async () => {
   await truncateAll();
   app = createApp({ config, logger: silentLogger, db });
   await seedUser('admin@juniv.edu', 'ADMIN');
-  await seedUser('allocator@juniv.edu', 'STAFF', ['budgets:allocate']);
-  await seedUser('adjuster@juniv.edu', 'STAFF', ['budgets:adjust']);
+  await seedUser('staff@juniv.edu', 'STAFF');
   teacherId = await seedUser('teacher@juniv.edu', 'TEACHER');
   teacher2Id = await seedUser('teacher2@juniv.edu', 'TEACHER');
   teacher3Id = await seedUser('teacher3@juniv.edu', 'TEACHER');
   teacher4Id = await seedUser('teacher4@juniv.edu', 'TEACHER');
   locationId = (
-    await query<{ id: number }>(`INSERT INTO food_locations (name) VALUES ('Budget Test Location') RETURNING id`)
+    await query<{ id: number }>(
+      `INSERT INTO food_locations (name) VALUES ('Budget Test Location') RETURNING id`,
+    )
   )[0]!.id;
   adminToken = await login('admin@juniv.edu');
-  allocatorToken = await login('allocator@juniv.edu');
-  adjusterToken = await login('adjuster@juniv.edu');
+  staffToken = await login('staff@juniv.edu');
   teacherToken = await login('teacher@juniv.edu');
 });
 
@@ -129,24 +134,32 @@ afterAll(async () => {
 });
 
 describe('POST /api/staff/budgets/allocations', () => {
-  it('requires the allocation permission and writes the allocation with its ledger credit', async () => {
-    const denied = await request(app)
-      .post('/api/staff/budgets/allocations')
-      .set(auth(teacherToken))
-      .send({ teacherId, year: 2090, month: 1, amountPaisa: 70000, reason: 'monthly allocation' });
-    expect(denied.status).toBe(403);
+  it('is for administrators only and writes the allocation with its ledger credit', async () => {
+    for (const token of [teacherToken, staffToken]) {
+      const denied = await request(app)
+        .post('/api/staff/budgets/allocations')
+        .set(auth(token))
+        .send({ teacherId, year: 2090, month: 1, amountMinor: 70000, reason: 'monthly' });
+      expect(denied.status).toBe(403);
+    }
 
-    const body = { teacherId, year: 2090, month: 1, amountPaisa: 70000, reason: 'monthly allocation' };
+    const body = {
+      teacherId,
+      year: 2090,
+      month: 1,
+      amountMinor: 70000,
+      reason: 'monthly allocation',
+    };
     const created = await request(app)
       .post('/api/staff/budgets/allocations')
-      .set(auth(allocatorToken))
+      .set(auth(adminToken))
       .send(body);
     expect(created.status).toBe(201);
     expect(created.body.data.allocation).toMatchObject({
       teacherId,
       year: 2090,
       month: 1,
-      amount: { amountPaisa: 70000, amountFormatted: '৳700.00' },
+      amount: { amountMinor: 70000, amountFormatted: '৳700.00' },
     });
     expect(created.body.data.ledgerEntry).toMatchObject({
       teacherId,
@@ -162,34 +175,35 @@ describe('POST /api/staff/budgets/allocations', () => {
     const duplicate = await request(app)
       .post('/api/staff/budgets/allocations')
       .set(auth(adminToken))
-      .send({ teacherId, year: 2090, month: 1, amountPaisa: 50000, reason: 'duplicate' });
+      .send({ teacherId, year: 2090, month: 1, amountMinor: 50000, reason: 'duplicate' });
     expect(duplicate.status).toBe(409);
     expect(duplicate.body.error.code).toBe('DUPLICATE_ALLOCATION');
     expect(
-      await query(`SELECT id FROM budget_ledger WHERE teacher_id = $1 AND year = 2090 AND month = 1`, [
-        teacherId,
-      ]),
+      await query(
+        `SELECT id FROM budget_ledger WHERE teacher_id = $1 AND year = 2090 AND month = 1`,
+        [teacherId],
+      ),
     ).toHaveLength(1);
   });
 });
 
 describe('POST /api/staff/budgets/adjustments', () => {
   it('writes signed, reasoned adjustments and rejects zero or missing reasons', async () => {
-    const body = { teacherId, year: 2090, month: 2, amountPaisa: -5000 };
+    const body = { teacherId, year: 2090, month: 2, amountMinor: -5000 };
     const noReason = await request(app)
       .post('/api/staff/budgets/adjustments')
-      .set(auth(adjusterToken))
+      .set(auth(adminToken))
       .send(body);
     expect(noReason.status).toBe(400);
     const zero = await request(app)
       .post('/api/staff/budgets/adjustments')
-      .set(auth(adjusterToken))
-      .send({ ...body, amountPaisa: 0, reason: 'invalid zero' });
+      .set(auth(adminToken))
+      .send({ ...body, amountMinor: 0, reason: 'invalid zero' });
     expect(zero.status).toBe(400);
 
     const adjusted = await request(app)
       .post('/api/staff/budgets/adjustments')
-      .set(auth(adjusterToken))
+      .set(auth(adminToken))
       .send({ ...body, reason: 'correction' });
     expect(adjusted.status).toBe(201);
     expect(adjusted.body.data).toMatchObject({
@@ -197,7 +211,7 @@ describe('POST /api/staff/budgets/adjustments', () => {
       year: 2090,
       month: 2,
       entryType: 'adjustment',
-      amount: { amountPaisa: -5000, amountFormatted: '-৳50.00' },
+      amount: { amountMinor: -5000, amountFormatted: '-৳50.00' },
       reason: 'correction',
     });
   });
@@ -205,8 +219,8 @@ describe('POST /api/staff/budgets/adjustments', () => {
   it('defaults year and month to the current Dhaka month', async () => {
     const adjusted = await request(app)
       .post('/api/staff/budgets/adjustments')
-      .set(auth(adjusterToken))
-      .send({ teacherId: teacher4Id, amountPaisa: 2500, reason: 'default month check' });
+      .set(auth(adminToken))
+      .send({ teacherId: teacher4Id, amountMinor: 2500, reason: 'default month check' });
     expect(adjusted.status).toBe(201);
     const dhaka = currentDhakaMonth();
     expect(adjusted.body.data.year).toBe(dhaka.year);
@@ -226,14 +240,14 @@ describe('GET /api/staff/budgets/ledger', () => {
       year: 2090,
       month: 1,
       entryType: 'allocation',
-      amount: { amountPaisa: 70000 },
+      amount: { amountMinor: 70000 },
     });
 
-    // Role-only access: any staff member may read the ledger; teachers cannot.
-    const ledgerAllowed = await request(app)
+    // One teacher's entries are for administrators only.
+    const staffDenied = await request(app)
       .get(`/api/staff/budgets/ledger?teacherId=${teacherId}&year=2090&month=1`)
-      .set(auth(adjusterToken));
-    expect(ledgerAllowed.status).toBe(200);
+      .set(auth(staffToken));
+    expect(staffDenied.status).toBe(403);
 
     const teacherDenied = await request(app)
       .get(`/api/staff/budgets/ledger?teacherId=${teacherId}&year=2090&month=1`)
@@ -254,7 +268,13 @@ describe('GET /api/staff/budgets/monthly', () => {
     const allocated = await request(app)
       .post('/api/staff/budgets/allocations')
       .set(auth(adminToken))
-      .send({ teacherId: teacher2Id, year: 2090, month: 2, amountPaisa: 50000, reason: 'monthly allocation' });
+      .send({
+        teacherId: teacher2Id,
+        year: 2090,
+        month: 2,
+        amountMinor: 50000,
+        reason: 'monthly allocation',
+      });
     expect(allocated.status).toBe(201);
     await insertLedger(teacher2Id, 2090, 2, 'debit', -60000);
     await insertLedger(teacher2Id, 2090, 2, 'refund', 1000);
@@ -264,49 +284,59 @@ describe('GET /api/staff/budgets/monthly', () => {
       .set(auth(adminToken));
     expect(february.status).toBe(200);
     expect(february.body.meta.total).toBe(4);
-    const rowsById = new Map(february.body.data.map((row: { teacher: { id: number } }) => [row.teacher.id, row]));
+    const rowsById = new Map(
+      february.body.data.map((row: { teacher: { id: number } }) => [row.teacher.id, row]),
+    );
 
     const overspent = rowsById.get(teacher2Id);
     expect(overspent).toMatchObject({
       hasAllocation: true,
-      allocated: { amountPaisa: 50000 },
-      carryForward: { amountPaisa: 0 },
-      spent: { amountPaisa: 60000 },
-      refunded: { amountPaisa: 1000 },
-      remaining: { amountPaisa: -9000, amountFormatted: '-৳90.00' },
+      allocated: { amountMinor: 50000 },
+      carryForward: { amountMinor: 0 },
+      spent: { amountMinor: 60000 },
+      refunded: { amountMinor: 1000 },
+      remaining: { amountMinor: -9000, amountFormatted: '-৳90.00' },
     });
 
     // Teachers without an allocation for the month still appear, with zeros.
     const unallocated = rowsById.get(teacher3Id);
     expect(unallocated).toMatchObject({
       hasAllocation: false,
-      allocated: { amountPaisa: 0 },
-      remaining: { amountPaisa: 0 },
+      allocated: { amountMinor: 0 },
+      remaining: { amountMinor: 0 },
     });
 
     // Unused/negative budget carries into the next month automatically.
     const marchAllocation = await request(app)
       .post('/api/staff/budgets/allocations')
       .set(auth(adminToken))
-      .send({ teacherId: teacher2Id, year: 2090, month: 3, amountPaisa: 50000, reason: 'next month allocation' });
+      .send({
+        teacherId: teacher2Id,
+        year: 2090,
+        month: 3,
+        amountMinor: 50000,
+        reason: 'next month allocation',
+      });
     expect(marchAllocation.status).toBe(201);
 
     const march = await request(app)
       .get('/api/staff/budgets/monthly?year=2090&month=3')
       .set(auth(adminToken));
     expect(march.status).toBe(200);
-    const marchRows = new Map(march.body.data.map((row: { teacher: { id: number } }) => [row.teacher.id, row]));
+    const marchRows = new Map(
+      march.body.data.map((row: { teacher: { id: number } }) => [row.teacher.id, row]),
+    );
     expect(marchRows.get(teacher2Id)).toMatchObject({
-      allocated: { amountPaisa: 50000 },
-      carryForward: { amountPaisa: -9000 },
-      remaining: { amountPaisa: 41000 },
+      allocated: { amountMinor: 50000 },
+      carryForward: { amountMinor: -9000 },
+      remaining: { amountMinor: 41000 },
     });
   });
 
   it('allows any staff member and denies teachers (role-only access)', async () => {
     const allowed = await request(app)
       .get('/api/staff/budgets/monthly?year=2090&month=2')
-      .set(auth(adjusterToken));
+      .set(auth(staffToken));
     expect(allowed.status).toBe(200);
     const deniedTeacher = await request(app)
       .get('/api/staff/budgets/monthly?year=2090&month=2')
@@ -318,7 +348,7 @@ describe('GET /api/staff/budgets/monthly', () => {
 describe('GET /api/staff/budgets/transactions', () => {
   it('lists successful orders of the month with transaction ids and filters', async () => {
     await query(
-      `INSERT INTO orders (teacher_id, food_location_id, order_date, status, total_paisa, cancelled_at)
+      `INSERT INTO orders (teacher_id, food_location_id, order_date, status, total_minor, cancelled_at)
        VALUES ($1, $3, '2090-04-10', 'PENDING', 8500, NULL),
               ($1, $3, '2090-04-12', 'DELIVERED', 12000, NULL),
               ($1, $3, '2090-04-14', 'CANCELLED', 9000, now()),
@@ -348,24 +378,30 @@ describe('GET /api/staff/budgets/transactions', () => {
     expect(filtered.status).toBe(200);
     expect(filtered.body.meta.total).toBe(1);
     expect(filtered.body.data[0].teacher).toMatchObject({ id: teacher2Id });
-    expect(filtered.body.data[0].amount).toEqual({ amountPaisa: 4000, amountFormatted: '৳40.00' });
+    expect(filtered.body.data[0].amount).toEqual({ amountMinor: 4000, amountFormatted: '৳40.00' });
   });
 });
 
 describe('GET /api/staff/budgets/history', () => {
   it('returns the six-month allocation window with totals', async () => {
+    await request(app).post('/api/staff/budgets/allocations').set(auth(adminToken)).send({
+      teacherId: teacher2Id,
+      year: 2090,
+      month: 1,
+      amountMinor: 20000,
+      reason: 'outside window',
+    });
     await request(app)
       .post('/api/staff/budgets/allocations')
       .set(auth(adminToken))
-      .send({ teacherId: teacher2Id, year: 2090, month: 1, amountPaisa: 20000, reason: 'outside window' });
-    await request(app)
-      .post('/api/staff/budgets/allocations')
-      .set(auth(adminToken))
-      .send({ teacherId, year: 2090, month: 6, amountPaisa: 20000, reason: 'june teacher' });
-    await request(app)
-      .post('/api/staff/budgets/allocations')
-      .set(auth(adminToken))
-      .send({ teacherId: teacher2Id, year: 2090, month: 6, amountPaisa: 30000, reason: 'june teacher2' });
+      .send({ teacherId, year: 2090, month: 6, amountMinor: 20000, reason: 'june teacher' });
+    await request(app).post('/api/staff/budgets/allocations').set(auth(adminToken)).send({
+      teacherId: teacher2Id,
+      year: 2090,
+      month: 6,
+      amountMinor: 30000,
+      reason: 'june teacher2',
+    });
 
     const response = await request(app)
       .get('/api/staff/budgets/history?year=2090&month=6')
@@ -373,23 +409,31 @@ describe('GET /api/staff/budgets/history', () => {
     expect(response.status).toBe(200);
     expect(response.body.data.anchor).toEqual({ year: 2090, month: 6 });
     expect(response.body.data.months).toHaveLength(6);
-    expect(response.body.data.months[0]).toMatchObject({ year: 2090, month: 1, label: 'January 2090' });
-    expect(response.body.data.months[5]).toMatchObject({ year: 2090, month: 6, label: 'June 2090' });
+    expect(response.body.data.months[0]).toMatchObject({
+      year: 2090,
+      month: 1,
+      label: 'January 2090',
+    });
+    expect(response.body.data.months[5]).toMatchObject({
+      year: 2090,
+      month: 6,
+      label: 'June 2090',
+    });
     // January is inside the window (Jan-Jun): the teacher's original 70000
     // allocation plus teacher2's 20000.
     expect(response.body.data.months[0].totalAllocated).toEqual({
-      amountPaisa: 90000,
+      amountMinor: 90000,
       amountFormatted: '৳900.00',
     });
     expect(response.body.data.months[5].totalAllocated).toEqual({
-      amountPaisa: 50000,
+      amountMinor: 50000,
       amountFormatted: '৳500.00',
     });
-    // 90000 (Jan) + 50000 (Feb) + 50000 (Mar, from the monthly-table test)
-    // + 50000 (Jun).
+    // 90000 (Jan) + 45000 (Feb, after a correction of -5000) + 50000 (Mar,
+    // from the monthly-table test) + 50000 (Jun).
     expect(response.body.data.grandTotal).toEqual({
-      amountPaisa: 240000,
-      amountFormatted: '৳2400.00',
+      amountMinor: 235000,
+      amountFormatted: '৳2350.00',
     });
   });
 });
@@ -405,8 +449,8 @@ describe('GET /api/teacher/budget', () => {
       month: 1,
       period: { id: '2090-01', name: 'January 2090' },
       hasAllocation: true,
-      allocated: { amountPaisa: 70000 },
-      available: { amountPaisa: 70000 },
+      allocated: { amountMinor: 70000 },
+      available: { amountMinor: 70000 },
     });
 
     const override = await request(app)
@@ -421,9 +465,9 @@ describe('GET /api/teacher/budget', () => {
     // By now teacher2 also holds the 2090-01 history allocation (20000), so the
     // carry-forward is 70000 of prior allocations - 59000 of prior activity.
     expect(staffRead.body.data).toMatchObject({
-      allocated: { amountPaisa: 50000 },
-      carryForward: { amountPaisa: 11000 },
-      available: { amountPaisa: 61000 },
+      allocated: { amountMinor: 50000 },
+      carryForward: { amountMinor: 11000 },
+      available: { amountMinor: 61000 },
     });
   });
 
@@ -436,7 +480,7 @@ describe('GET /api/teacher/budget', () => {
     expect(summary.body.data.year).toBe(dhaka.year);
     expect(summary.body.data.month).toBe(dhaka.month);
     // The default-month adjustment written earlier is reflected.
-    expect(summary.body.data.adjusted).toEqual({ amountPaisa: 2500, amountFormatted: '৳25.00' });
+    expect(summary.body.data.adjusted).toEqual({ amountMinor: 2500, amountFormatted: '৳25.00' });
   });
 });
 
@@ -450,7 +494,7 @@ describe('GET /api/teacher/budget/ledger', () => {
     expect(ledger.body.data[0]).toMatchObject({
       teacherId,
       entryType: 'allocation',
-      amount: { amountPaisa: 70000 },
+      amount: { amountMinor: 70000 },
     });
   });
 });
@@ -460,7 +504,7 @@ describe('legacy budget periods', () => {
     const invalid = await createPeriod(adminToken, unique('Invalid'), '2090-02-30', '2090-03-01');
     expect(invalid.status).toBe(400);
 
-    const created = await createPeriod(allocatorToken, unique('Period'), '2090-01-01', '2090-01-07');
+    const created = await createPeriod(adminToken, unique('Period'), '2090-01-01', '2090-01-07');
     expect(created.status).toBe(201);
     const overlap = await createPeriod(adminToken, unique('Overlap'), '2090-01-07', '2090-01-12');
     expect(overlap.status).toBe(409);
@@ -472,13 +516,13 @@ describe('legacy budget periods', () => {
       listed.body.data.some((period: { name: string }) => period.name === created.body.data.name),
     ).toBe(true);
     expect(listed.body.data[0]).toHaveProperty('startsOn');
-    expect(listed.body.data[0]).not.toHaveProperty('amountPaisa');
+    expect(listed.body.data[0]).not.toHaveProperty('amountMinor');
   });
 });
 
 describe('GET /api/staff/teachers budget permissions', () => {
-  it('allows staff who can adjust budgets to load teacher choices', async () => {
-    const response = await request(app).get('/api/staff/teachers').set(auth(adjusterToken));
+  it('allows staff to load teacher choices', async () => {
+    const response = await request(app).get('/api/staff/teachers').set(auth(staffToken));
     expect(response.status).toBe(200);
     expect(response.body.data.some((teacher: { id: number }) => teacher.id === teacherId)).toBe(
       true,
