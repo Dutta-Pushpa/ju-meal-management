@@ -21,7 +21,11 @@ TAG="$new" docker compose run --rm --no-deps -T api node --import tsx db/migrate
 echo "Starting $new"
 if start "$new"; then
   echo "$new" > .release
-  docker image prune -af --filter 'until=168h' > /dev/null || true
+  # Keep this release and the one before it; touch no other image on the VM.
+  docker images --format '{{.Repository}}:{{.Tag}}' \
+    | grep -E "^${IMAGE_PREFIX:-ghcr.io/.*/ju-meal-management}/(api|web):" \
+    | grep -vE ":(${new}|${old:-$new})$" \
+    | xargs -r docker rmi > /dev/null || true
   echo "Release $new is online"
   exit 0
 fi

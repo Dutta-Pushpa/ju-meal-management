@@ -89,8 +89,8 @@ SKIP_PULL=1 bash deploy.sh <old commit> # go back to an earlier release
 ```
 
 A rollback changes the application, not the database, so a migration must also
-work with the version before it. Images older than a week are removed from the
-VM. To return to one of those, revert the commit on `main` instead.
+work with the version before it. The VM keeps
+the current release and the one before it. To return further, revert the commit on `main` instead.
 
 ## Adding HTTPS
 
