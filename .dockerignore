@@ -1,0 +1,15 @@
+# Allow only what the images need, so a secret can never slip in.
+*
+!package.json
+!package-lock.json
+!tsconfig.base.json
+!shared
+!server
+!client
+!db
+!deploy/Caddyfile
+**/.env*
+**/node_modules
+**/dist
+**/coverage
+**/tests

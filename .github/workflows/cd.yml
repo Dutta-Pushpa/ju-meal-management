@@ -1,106 +1,83 @@
 name: CD
 
-# Continuous delivery.
-#
-# Today this publishes a container image for the API to the GitHub Container
-# Registry. Publishing only happens once a Dockerfile exists, so the workflow is
-# inert until Phase 11 adds one. The final job is a deliberately disabled
-# deployment placeholder; see docs/deployment.md for how to turn it on.
+# Every push to main: test, build the images, put them online.
+# See docs/deployment.md.
 on:
   push:
-    tags: ['v*']
-  workflow_dispatch:
+    branches: [main]
 
-# Never cancel a release that is already under way.
+# Releases go out one after the other and are never interrupted.
 concurrency:
-  group: cd-${{ github.ref }}
+  group: cd-production
   cancel-in-progress: false
 
 permissions:
   contents: read
-  # Required to push an image to GHCR with the workflow's own token.
-  packages: write
 
 jobs:
-  detect:
-    name: Detect container inputs
-    runs-on: ubuntu-latest
-    outputs:
-      dockerfile: ${{ steps.scan.outputs.dockerfile }}
-      dockerfile_path: ${{ steps.scan.outputs.path }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: scan
-        name: Locate a Dockerfile
-        run: |
-          if [ -f Dockerfile ]; then
-            echo "path=Dockerfile" >> "$GITHUB_OUTPUT"
-            echo "dockerfile=true" >> "$GITHUB_OUTPUT"
-          elif [ -f server/Dockerfile ]; then
-            echo "path=server/Dockerfile" >> "$GITHUB_OUTPUT"
-            echo "dockerfile=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "path=" >> "$GITHUB_OUTPUT"
-            echo "dockerfile=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::No Dockerfile found. Skipping the image build (Phase 11)."
-          fi
+  checks:
+    name: Checks
+    uses: ./.github/workflows/ci.yml
 
-  publish-image:
-    name: Publish image to GHCR
-    needs: detect
-    if: needs.detect.outputs.dockerfile == 'true'
+  publish:
+    name: Publish images
+    needs: checks
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        target: [api, web]
     steps:
       - uses: actions/checkout@v4
       - name: Lowercase the image name
-        # A repository owner may contain capitals, which GHCR rejects.
-        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}/ju-meal-server" >> "$GITHUB_ENV"
+        # The repository owner contains capitals, which GHCR rejects.
+        run: echo "IMAGE_PREFIX=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
       - uses: docker/setup-buildx-action@v3
-      - name: Log in to GHCR
-        uses: docker/login-action@v3
+      - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - id: meta
-        name: Compute tags and labels
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.IMAGE }}
-          tags: |
-            type=ref,event=tag
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=sha,format=short
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
-      - name: Build and push
-        uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v6
         with:
           context: .
-          file: ${{ needs.detect.outputs.dockerfile_path }}
+          target: ${{ matrix.target }}
           push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          tags: ${{ env.IMAGE_PREFIX }}/${{ matrix.target }}:${{ github.sha }}
 
-  # ---------------------------------------------------------------------------
-  # Phase 11 — deployment. Disabled on purpose.
-  #
-  # It runs only when the repository variable DEPLOY_ENABLED is set to the
-  # string "true" AND an image was published. Creating the `production`
-  # environment also lets reviewers approve every deploy. Replace the step below
-  # with the real deploy once a host is chosen; docs/deployment.md lists the
-  # required secrets and the checklist.
-  # ---------------------------------------------------------------------------
   deploy:
-    name: Deploy (placeholder)
-    needs: [detect, publish-image]
-    if: ${{ needs.publish-image.result == 'success' && vars.DEPLOY_ENABLED == 'true' }}
+    name: Deploy to the VM
+    needs: publish
     runs-on: ubuntu-latest
-    environment:
-      name: production
+    permissions:
+      contents: read
+      packages: read
+    environment: production
+    env:
+      TARGET: ${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}
     steps:
-      - name: Explain what is still missing
+      - uses: actions/checkout@v4
+      - name: Set up SSH
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
         run: |
-          echo "::warning::Deployment is a placeholder. An image was published to GHCR."
-          echo "Choose a host, set the deploy secrets, then replace this job."
-          echo "See docs/deployment.md for the checklist."
+          if [ -z "$SSH_KEY" ] || [ -z "$KNOWN_HOSTS" ] || [ "$TARGET" = "@" ]; then
+            echo "::error::The DEPLOY_ secrets are missing. See docs/deployment.md."
+            exit 1
+          fi
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+      - name: Copy the deployment files
+        run: scp deploy/compose.yml deploy/deploy.sh "$TARGET:/opt/ju-meal/"
+      - name: Deploy
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # The token travels through stdin and stops working after this job.
+          printf '%s' "$TOKEN" | ssh "$TARGET" "docker login ghcr.io -u '${{ github.actor }}' --password-stdin"
+          ssh "$TARGET" "bash /opt/ju-meal/deploy.sh '${{ github.sha }}'; code=\$?; docker logout ghcr.io; exit \$code"

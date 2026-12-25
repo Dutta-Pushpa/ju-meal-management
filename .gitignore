@@ -31,3 +31,8 @@ Thumbs.db
 
 # JMeter
 .jmeter/
+# Made on the VM or by CI, never committed
+deploy/app.env
+deploy/.env
+deploy/.release
+deploy/compose.test.yml

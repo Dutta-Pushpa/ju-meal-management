@@ -172,7 +172,7 @@ docker-compose.yml   PostgreSQL service
 | [policies.md](docs/policies.md)             | Business rules, assumptions, and open questions for the department                |
 | [development.md](docs/development.md)       | Setup, commands, testing strategy, Postman, Newman, CI, load testing, roadmap     |
 | [frontend-guide.md](docs/frontend-guide.md) | Frontend structure, real API workflows, local run steps, safe feature development |
-| [deployment.md](docs/deployment.md)         | CI/CD pipelines, container publishing, release and deployment checklist           |
+| [deployment.md](docs/deployment.md)         | CI/CD pipelines, automatic deployment to the Azure VM, HTTPS                      |
 
 **To make a decision about how the system behaves, [docs/policies.md](docs/policies.md)
 is the only document that needs department input.** The rest is implementation

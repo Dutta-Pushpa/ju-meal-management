@@ -1,14 +1,16 @@
 name: CI
 
-# Runs on every push to the long-lived branches and on every pull request.
+# Runs on every push to development and on every pull request. A push to main
+# runs these checks through cd.yml, before anything is deployed.
 #
 # The phase-specific jobs near the bottom detect their own input files and skip
 # themselves while those phases are still unfinished, so this workflow does not
 # need editing as the project grows: adding the files is what turns a job on.
 on:
   push:
-    branches: [main, development]
+    branches: [development]
   pull_request:
+  workflow_call:
 
 # A newer push to the same branch makes an in-flight run redundant.
 concurrency:
@@ -200,3 +202,60 @@ jobs:
           name: client-build
           path: client/dist/
           if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  # Build the production images and deploy them here with the real deploy
+  # script, then prove that a broken release is rolled back.
+  # ---------------------------------------------------------------------------
+  images:
+    name: Production images and rollback
+    runs-on: ubuntu-latest
+    env:
+      IMAGE_PREFIX: local
+      SKIP_PULL: '1'
+      COMPOSE_FILE: compose.yml:compose.test.yml
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the images
+        run: |
+          docker build --target api -t local/api:good .
+          docker build --target web -t local/web:good .
+          printf 'FROM local/api:good\nCMD ["false"]\n' | docker build -t local/api:broken -
+          # Migrations of the broken release succeed; only its server fails.
+          docker tag local/web:good local/web:broken
+      - name: Deploy the good release
+        working-directory: deploy
+        run: |
+          cat > app.env <<'ENV'
+          NODE_ENV=test
+          LOG_PRETTY=false
+          TRUST_PROXY=true
+          DATABASE_URL=postgresql://postgres:ci-only@db:5432/postgres
+          JWT_SECRET=ci-image-secret-that-is-longer-than-32-characters
+          ENV
+          cat > compose.test.yml <<'YAML'
+          services:
+            db:
+              image: postgres:16-alpine
+              environment:
+                POSTGRES_PASSWORD: ci-only
+              healthcheck:
+                test: ['CMD', 'pg_isready', '-h', '127.0.0.1', '-U', 'postgres']
+                interval: 2s
+                retries: 20
+          YAML
+          TAG=good docker compose up -d --wait db
+          bash deploy.sh good
+      - name: Check the site
+        run: |
+          curl -fsS http://localhost/health | grep '"database":"up"'
+          curl -fsS http://localhost/some/page | grep '<div id="root">'
+          curl -sS http://localhost/api/locations | grep UNAUTHORIZED
+          curl -fsSI http://localhost/ | grep -i content-security-policy
+          if curl -s --max-time 3 http://localhost:4000/health; then exit 1; fi
+      - name: A broken release is rolled back
+        working-directory: deploy
+        run: |
+          if bash deploy.sh broken; then echo 'The broken release was accepted'; exit 1; fi
+          test "$(cat .release)" = good
+          curl -fsS http://localhost/health | grep '"database":"up"'
