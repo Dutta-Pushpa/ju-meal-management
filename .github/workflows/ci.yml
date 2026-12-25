@@ -259,3 +259,11 @@ jobs:
           if bash deploy.sh broken; then echo 'The broken release was accepted'; exit 1; fi
           test "$(cat .release)" = good
           curl -fsS http://localhost/health | grep '"database":"up"'
+      - name: Container logs on failure
+        if: failure()
+        working-directory: deploy
+        run: |
+          export TAG=good
+          docker compose config --quiet 2>&1 | tail -5 | sed 's/^/::error::/'
+          docker compose ps -a
+          docker compose logs --tail 80
