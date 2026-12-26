@@ -1488,9 +1488,6 @@ dialog.modal {
 .stepper {
   display: flex;
   align-items: center;
-.cart-part details {
-  padding-top: 8px;
-}
   justify-content: flex-end;
   gap: 6px;
 }

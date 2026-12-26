@@ -216,7 +216,8 @@ function Daily({ token }: { token: string }) {
                   <tr>
                     <th>Total</th>
                     <th className="align-right">
-                      {data.locations.reduce((sum, row) => sum + row.orderCount, 0)}
+                      {/* Not the sum: an order from two locations is one order. */}
+                      {data.statusSummary.total - data.statusSummary.cancelled}
                     </th>
                     <th className="align-right">{money(data.dailyTotal.amountMinor)}</th>
                   </tr>

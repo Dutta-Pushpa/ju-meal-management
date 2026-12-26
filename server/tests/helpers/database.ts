@@ -158,12 +158,10 @@ export async function truncateAll(): Promise<void> {
        'Latest clock time (Dhaka business time) a teacher may place an order. Enforced by the backend.'),
       ('order_cancellation_deadline', '"13:00"',
        'Latest clock time (Dhaka business time) an order may be cancelled. Enforced by the backend.'),
-      ('negative_balance_allowed', 'false',
-       'Whether a teacher may place orders that push their remaining balance below zero.'),
+      ('negative_balance_allowed', 'true',
+       'Whether one order may exceed the balance. The next one has to wait until the balance is no longer below zero.'),
       ('max_debt_minor', '0',
-       'Maximum permitted outstanding debt in minor units when negative balance is allowed. Zero means no debt permitted.'),
-      ('max_additional_orders', '0',
-       'Maximum number of additional orders a teacher may place beyond their balance when debt is allowed. Zero means no additional orders permitted.')
+       'How far below zero that order may take the balance, in minor units. Zero means no limit.')
     ON CONFLICT (key) DO NOTHING
   `);
 }

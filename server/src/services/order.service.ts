@@ -3,12 +3,12 @@ import type { OrderItemInput, OrderQueryFilters } from '../models/order.model.js
 import * as orders from '../models/order.model.js';
 import { internal, notFound, unprocessable } from '../utils/errors.js';
 import { writeAudit } from '../models/audit.model.js';
+import { listSettings } from './settings.service.js';
 import { formatMoney } from '../utils/money.js';
 
 export interface PlaceOrderInput {
   teacherId: number;
   orderDate: string;
-  foodLocationId: number;
   idempotencyKey: string;
   items: OrderItemInput[];
   alternativeItemName?: string | null;
@@ -47,14 +47,6 @@ export async function placeOrder(db: Database, input: PlaceOrderInput) {
       if (pricedItems.length !== itemIds.length) {
         throw unprocessable('ITEM_UNAVAILABLE', 'A requested menu item is unavailable.');
       }
-      const locations = new Set(pricedItems.map((item) => item.food_location_id));
-      if (locations.size !== 1 || !locations.has(input.foodLocationId)) {
-        throw unprocessable(
-          'MIXED_LOCATIONS',
-          'An order must contain items from exactly one location.',
-        );
-      }
-
       const byId = new Map(pricedItems.map((item) => [item.id, item]));
       const totalMinor = input.items.reduce((sum, line) => {
         const item = byId.get(line.menuItemId)!;
@@ -71,24 +63,14 @@ export async function placeOrder(db: Database, input: PlaceOrderInput) {
       const orderYear = parseInt(input.orderDate.slice(0, 4), 10);
       const orderMonth = parseInt(input.orderDate.slice(5, 7), 10);
 
-      const available = await orders.getAvailableBalance(
-        tx,
-        input.teacherId,
-        orderYear,
-        orderMonth,
-      );
-
-      if (totalMinor > available) {
-        await assertDebtPermitted(tx, input.teacherId, totalMinor - available, {
-          year: orderYear,
-          month: orderMonth,
-        });
-      }
+      await assertAffordable(tx, input.teacherId, totalMinor, {
+        year: orderYear,
+        month: orderMonth,
+      });
 
       const orderId = await orders.createOrder(tx, {
         teacherId: input.teacherId,
         orderDate: input.orderDate,
-        locationId: input.foodLocationId,
         totalMinor,
         idempotencyKey: input.idempotencyKey,
         alternativeItemName: input.alternativeItemName ?? null,
@@ -113,42 +95,53 @@ export async function placeOrder(db: Database, input: PlaceOrderInput) {
 }
 
 /**
- * Decide whether an order may leave the teacher `debtMinor` below zero.
+ * The most one order may cost this teacher now, or `null` for no limit.
  *
- * A personal allowance, which an administrator approved for this teacher, always
- * counts and has no limit on the number of orders. Debt beyond it needs the
- * general policy: borrowing switched on, the total within the maximum, and fewer
- * debt orders than permitted since the balance was last clear. A limit of zero
- * means none, never unlimited.
+ * One order may exceed the balance, as far as the policy allows. After it the
+ * balance is below zero, and nothing more can be ordered until money is added
+ * that covers the debt; what is owed comes off that money by itself, because
+ * the balance is the sum of the ledger. A personal allowance, which an
+ * administrator granted this teacher, can be used in any number of orders.
  */
-async function assertDebtPermitted(
+export function orderLimit(
+  balanceMinor: number,
+  allowanceMinor: number,
+  policy: { overdraftAllowed: boolean; maxDebtMinor: number },
+): number | null {
+  const own = Math.max(0, balanceMinor + allowanceMinor);
+  if (!policy.overdraftAllowed || balanceMinor < 0) return own;
+  return policy.maxDebtMinor === 0 ? null : own + policy.maxDebtMinor;
+}
+
+export async function getOrderLimit(
+  db: Queryable,
+  teacherId: number,
+  at: { year: number; month: number },
+): Promise<{ balanceMinor: number; limitMinor: number | null }> {
+  const balanceMinor = await orders.getAvailableBalance(db, teacherId, at.year, at.month);
+  const allowance = await orders.getTeacherDebtAllowance(db, teacherId);
+  const settings = new Map((await listSettings(db)).map((row) => [row.key, row.value]));
+  const limitMinor = orderLimit(balanceMinor, allowance, {
+    overdraftAllowed: settings.get('negative_balance_allowed') === true,
+    maxDebtMinor: Number(settings.get('max_debt_minor')),
+  });
+  return { balanceMinor, limitMinor };
+}
+
+async function assertAffordable(
   tx: Queryable,
   teacherId: number,
-  debtMinor: number,
+  totalMinor: number,
   at: { year: number; month: number },
 ): Promise<void> {
-  const allowance = await orders.getTeacherDebtAllowance(tx, teacherId);
-  if (debtMinor <= allowance) return;
-
-  const policy = await orders.getDebtPolicy(tx);
-  const generalDebt =
-    policy.negativeBalanceAllowed && policy.maxAdditionalOrders > 0 ? policy.maxDebtMinor : 0;
-  const limit = allowance + generalDebt;
-  if (limit === 0) {
-    throw unprocessable('BUDGET_INSUFFICIENT', 'Order total exceeds the available balance.');
-  }
-  if (debtMinor > limit) {
-    throw unprocessable(
-      'BUDGET_INSUFFICIENT',
-      `This order would leave you ${formatMoney(debtMinor)} below zero. The most you may owe is ${formatMoney(limit)}.`,
-    );
-  }
-  if ((await orders.countDebtOrders(tx, teacherId, at)) >= policy.maxAdditionalOrders) {
-    throw unprocessable(
-      'BUDGET_INSUFFICIENT',
-      `You have already placed the ${policy.maxAdditionalOrders} order(s) permitted while below zero. Add cash to your balance to order again.`,
-    );
-  }
+  const { balanceMinor, limitMinor } = await getOrderLimit(tx, teacherId, at);
+  if (limitMinor === null || totalMinor <= limitMinor) return;
+  throw unprocessable(
+    'BUDGET_INSUFFICIENT',
+    balanceMinor < 0
+      ? `Your account is ${formatMoney(-balanceMinor)} below zero. Add money to it before you order again.`
+      : `This order costs ${formatMoney(totalMinor)}, but you can spend at most ${formatMoney(limitMinor)}.`,
+  );
 }
 
 async function loadOrder(db: Parameters<typeof orders.findOrder>[0], id: number) {
@@ -207,6 +200,15 @@ export async function cancelOrder(
     }
     if (order.status !== 'CONFIRMED') {
       throw unprocessable('INVALID_STATUS_TRANSITION', 'Only confirmed orders can be cancelled.');
+    }
+
+    // Food that has been bought cannot be given back. Staff set the cost of a
+    // dish that was not available to zero instead.
+    if ((await orders.findOrderItems(tx, order.id)).some((item) => item.status !== 'PENDING')) {
+      throw unprocessable(
+        'INVALID_STATUS_TRANSITION',
+        'Some dishes of this order have already been collected, so it cannot be cancelled.',
+      );
     }
 
     const staffOverride = input.actorRole !== 'TEACHER';

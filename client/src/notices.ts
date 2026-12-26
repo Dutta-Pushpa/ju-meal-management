@@ -65,7 +65,7 @@ export function teacherNotices({
       id: 'debt',
       tone: 'danger',
       title: `You owe ${money(-balance)}`,
-      detail: 'Pay in cash to clear it, or it is taken off next month’s budget.',
+      detail: 'You can order again once it is paid in, or covered by your next budget.',
       view: 'budget',
       badge: 1,
     });
@@ -98,7 +98,7 @@ export function teacherNotices({
       id: `order-${order.id}`,
       tone: 'info',
       title: 'Your meal is on its way',
-      detail: `Order #${order.id} was collected at ${order.foodLocation.name}.`,
+      detail: `Order #${order.id} was collected at ${order.foodLocations.map((place) => place.name).join(' and ')}.`,
       view: 'my-orders',
     });
   }

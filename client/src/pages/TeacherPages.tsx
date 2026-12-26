@@ -2,16 +2,17 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } 
 import { api, apiAll, asMessage, currentDhakaMonth, dhakaClock, todayInDhaka } from '../api';
 import { BudgetRing } from '../BudgetRing';
 import {
+  cartProblem,
   cartTotal,
+  checkBalance,
   dishCount,
+  emptyCart,
   MAX_QUANTITY,
   orderRequest,
-  partProblem,
   partTotal,
   quantityOf,
   readCart,
   refreshPart,
-  removePart,
   setAlternative,
   setNote,
   setQuantity,
@@ -157,7 +158,9 @@ export function TeacherOverview({
                     {todaysOrders.map((order) => (
                       <li key={order.id}>
                         <span>
-                          <strong>{order.foodLocation.name}</strong>
+                          <strong>
+                            {order.foodLocations.map((place) => place.name).join(', ')}
+                          </strong>
                           <small className="table-subtitle">
                             {order.items
                               .map((item) => `${item.name} × ${item.quantity}`)
@@ -225,8 +228,10 @@ function BalanceWarning({ budget }: { budget: BudgetSummary }) {
   if (balance >= LOW_BALANCE_MINOR) return null;
   return balance < 0 ? (
     <Alert>
-      <strong>You owe {money(-balance)}.</strong> Pay in cash to clear it, or it is taken off next
-      month’s budget.
+      <strong>You owe {money(-balance)}.</strong>{' '}
+      {budget.orderLimit?.amountMinor === 0
+        ? 'You can order again once this is paid in, or covered by your next budget.'
+        : 'It is taken off the next money added to your account.'}
     </Alert>
   ) : (
     <Alert tone="warning">
@@ -318,10 +323,21 @@ function OrderTable({ orders, action }: { orders: Order[]; action?: (order: Orde
               {order.items.map((item) => (
                 <div key={item.id}>
                   {item.name} <strong>× {item.quantity}</strong>
+                  {order.foodLocations.length > 1 && (
+                    <small className="muted"> {item.foodLocation.name}</small>
+                  )}
+                  {item.cost.amountMinor !== item.lineTotal.amountMinor && (
+                    <small className="table-subtitle">
+                      cost {money(item.cost.amountMinor)} instead of{' '}
+                      {money(item.lineTotal.amountMinor)}
+                    </small>
+                  )}
                 </div>
               ))}
             </td>
-            <td data-label="Location">{order.foodLocation.name}</td>
+            <td data-label="Location">
+              {order.foodLocations.map((place) => place.name).join(', ')}
+            </td>
             <td>
               <StatusPill status={order.status} forTeacher />
             </td>
@@ -398,7 +414,7 @@ export function TeacherMeals({ token, user }: { token: string; user: User }) {
         setLocationId(data[0]?.id);
         // The cart may be from earlier: a location can have closed since, and the
         // menus of the others can have changed.
-        for (const part of readCart(user.id)) {
+        for (const part of readCart(user.id).parts) {
           if (!data.some((location) => location.id === part.locationId)) {
             followMenu(part.locationId, []);
           } else if (part.locationId !== data[0]?.id) {
@@ -455,46 +471,37 @@ export function TeacherMeals({ token, user }: { token: string; user: User }) {
     [items, search],
   );
   const totalMinor = cartTotal(cart);
-  const dishes = count(dishCount(cart), 'dish', 'dishes');
+  const dishes = count(dishCount(cart.parts), 'dish', 'dishes');
 
   function review() {
-    const problem = cart.map(partProblem).find(Boolean);
+    const problem = cartProblem(cart);
     setError(problem ?? '');
     setSuccess('');
     if (problem) window.scrollTo({ top: 0, behavior: 'instant' });
     else setReviewing(true);
   }
 
-  /** One order per location. What was placed leaves the cart; the rest stays. */
-  async function submitOrders() {
+  /** The whole cart is one order: either all of it is placed, or nothing. */
+  async function submitOrder() {
     setSubmitting(true);
     setError('');
     setSuccess('');
-    const placed: string[] = [];
-    const orderDate = todayInDhaka();
-    for (const part of cart) {
-      try {
-        const order = await api<Order>('/orders', {
-          token,
-          method: 'POST',
-          body: orderRequest(part, orderDate),
-        });
-        placed.push(
-          `Order #${order.id} at ${part.locationName}, ${money(order.total.amountMinor)}`,
-        );
-        setCart((old) => removePart(old, part.locationId));
-      } catch (e) {
-        setError(
-          `The order at ${part.locationName} was not confirmed: ${asMessage(e)} It is still in your cart.`,
-        );
-        break;
-      }
-    }
-    if (placed.length) {
-      setSuccess(`Confirmed: ${placed.join('; ')}.`);
+    try {
+      const order = await api<Order>('/orders', {
+        token,
+        method: 'POST',
+        body: orderRequest(cart, todayInDhaka()),
+      });
+      setSuccess(
+        `Order #${order.id} is confirmed: ${order.foodLocations.map((place) => place.name).join(' and ')}, ${money(order.total.amountMinor)}.`,
+      );
+      setCart(emptyCart());
       setChanges([]);
-      setBudget(await api<BudgetSummary>('/teacher/budget', { token }).catch(() => budget));
+    } catch (e) {
+      setError(`The order was not confirmed: ${asMessage(e)} It is still in your cart.`);
     }
+    // Also after a refusal: the balance may have changed since the page was opened.
+    setBudget(await api<BudgetSummary>('/teacher/budget', { token }).catch(() => budget));
     setSubmitting(false);
     setReviewing(false);
     // The answer is shown at the top; the button may be a long way down.
@@ -508,27 +515,50 @@ export function TeacherMeals({ token, user }: { token: string; user: User }) {
     groups.set(name, [...(groups.get(name) ?? []), item]);
   }
   const minutesLeft = deadlines.data ? minutesUntil(dhakaClock(), deadlines.data.orderBy) : 0;
-  const balanceAfter = budget && budget.available.amountMinor - totalMinor;
+  const filled = cart.parts.length > 0;
+  const fits =
+    budget &&
+    checkBalance(
+      totalMinor,
+      budget.available.amountMinor,
+      budget.orderLimit && budget.orderLimit.amountMinor,
+    );
   const totals = (
-    <dl className="cart-total">
-      <dt>Total</dt>
-      <dd>{money(totalMinor)}</dd>
-      {balanceAfter !== null && (
-        <>
-          <dt>Balance afterwards</dt>
-          <dd className={balanceAfter < 0 ? 'amount-negative' : undefined}>
-            {money(balanceAfter)}
-          </dd>
-        </>
+    <>
+      <dl className="cart-total">
+        <dt>Total</dt>
+        <dd>{money(totalMinor)}</dd>
+        {fits && (
+          <>
+            <dt>Balance afterwards</dt>
+            <dd className={fits.afterMinor < 0 ? 'amount-negative' : undefined}>
+              {money(fits.afterMinor)}
+            </dd>
+          </>
+        )}
+      </dl>
+      {fits && !fits.allowed && (
+        <Alert>
+          {budget.available.amountMinor < 0
+            ? `You owe ${money(-budget.available.amountMinor)}. Add money to your account to order again.`
+            : `This is more than you can spend now, ${money(budget.orderLimit!.amountMinor)}.`}
+        </Alert>
       )}
-    </dl>
+      {budget && fits?.overdraft && (
+        <Alert tone="warning">
+          This order is more than your balance. You will owe {money(-fits.afterMinor)}, which is
+          taken off the next money added to your account.
+          {budget.debtAllowance.amountMinor === 0 && ' Until then you cannot order again.'}
+        </Alert>
+      )}
+    </>
   );
 
   return (
     <>
       <PageHeader
         title="Order a meal"
-        description="Add dishes from any food location to your cart, then order them together."
+        description="Add dishes from any food location to your cart. They become one order."
         action={
           deadlines.data &&
           !closed && (
@@ -570,7 +600,7 @@ export function TeacherMeals({ token, user }: { token: string; user: User }) {
           <Card>
             <div className="places" role="group" aria-label="Food locations">
               {locations.map((entry) => {
-                const inCart = dishCount(cart.filter((part) => part.locationId === entry.id));
+                const inCart = dishCount(cart.parts.filter((part) => part.locationId === entry.id));
                 return (
                   <button
                     key={entry.id}
@@ -647,42 +677,42 @@ export function TeacherMeals({ token, user }: { token: string; user: User }) {
           <div ref={cartCard} className="cart-anchor">
             <Card className="cart">
               <div className="card-heading">
-                <h2>Your cart{cart.length > 0 && ` (${dishes})`}</h2>
-                {cart.length > 0 && (
-                  <Button variant="ghost" onClick={() => setCart([])}>
+                <h2>Your cart{filled && ` (${dishes})`}</h2>
+                {filled && (
+                  <Button variant="ghost" onClick={() => setCart(emptyCart())}>
                     Empty
                   </Button>
                 )}
               </div>
-              {cart.length === 0 && (
+              {!filled && (
                 <p className="muted">
                   Nothing chosen yet. Add dishes with the + button, from as many locations as you
                   like.
                 </p>
               )}
-              {cart.map((part) => (
+              {cart.parts.map((part) => (
                 <CartPartView key={part.locationId} part={part} onChange={setCart} />
               ))}
-              {cart.length > 1 && (
-                <small className="muted">
-                  This becomes {cart.length} orders, one for each location.
-                </small>
-              )}
+              {filled && <OtherDish cart={cart} onChange={setCart} />}
               <div className="cart-foot">
-                {cart.length > 0 && totals}
-                <Button block disabled={!cart.length || closed} onClick={review}>
+                {filled && totals}
+                <Button
+                  block
+                  disabled={!filled || closed || fits?.allowed === false}
+                  onClick={review}
+                >
                   Proceed to order
                 </Button>
               </div>
               <small className="muted">
-                The total is taken from your balance when you confirm. If the meal costs more or
-                less in the end, the difference is settled on delivery.
+                The total is taken from your balance when you confirm. If a dish costs more or less
+                in the end, staff correct it and the difference is settled with your balance.
               </small>
             </Card>
           </div>
         </div>
       )}
-      {cart.length > 0 && ready && !cartInView && (
+      {filled && ready && !cartInView && (
         <button
           className="cart-bar"
           onClick={() => cartCard.current?.scrollIntoView({ block: 'start' })}
@@ -692,11 +722,8 @@ export function TeacherMeals({ token, user }: { token: string; user: User }) {
         </button>
       )}
       {reviewing && (
-        <Modal
-          title={cart.length > 1 ? `Confirm ${cart.length} orders` : 'Confirm your order'}
-          onClose={() => !submitting && setReviewing(false)}
-        >
-          {cart.map((part) => (
+        <Modal title="Confirm your order" onClose={() => !submitting && setReviewing(false)}>
+          {cart.parts.map((part) => (
             <section className="review-part" key={part.locationId}>
               <h3>
                 {part.locationName} <span>{money(partTotal(part))}</span>
@@ -709,17 +736,17 @@ export function TeacherMeals({ token, user }: { token: string; user: User }) {
                   </li>
                 ))}
               </ul>
-              {part.alternativeName.trim() && (
-                <small className="muted">If one is sold out: {part.alternativeName}</small>
-              )}
             </section>
           ))}
+          {cart.alternativeName.trim() && (
+            <p className="muted">If a dish is sold out: {cart.alternativeName}</p>
+          )}
           {totals}
           <div className="modal-actions">
             <Button variant="secondary" disabled={submitting} onClick={() => setReviewing(false)}>
               Back to the cart
             </Button>
-            <Button disabled={submitting} onClick={() => void submitOrders()}>
+            <Button disabled={submitting} onClick={() => void submitOrder()}>
               {submitting ? 'Sending…' : `Confirm, ${money(totalMinor)}`}
             </Button>
           </div>
@@ -795,37 +822,45 @@ function CartPartView({
           />
         </div>
       ))}
-      <details>
-        <summary>Name another dish in case one is sold out</summary>
-        <div className="form-stack">
-          <Field label="Other dish">
-            <Input
-              maxLength={200}
-              value={part.alternativeName}
-              onChange={(e) =>
-                onChange((old) =>
-                  setAlternative(old, part.locationId, { alternativeName: e.target.value }),
-                )
-              }
-            />
-          </Field>
-          <Field label="Its price (৳)">
-            <Input
-              type="number"
-              min="0.01"
-              step="0.01"
-              placeholder="e.g. 80"
-              value={part.alternativePrice}
-              onChange={(e) =>
-                onChange((old) =>
-                  setAlternative(old, part.locationId, { alternativePrice: e.target.value }),
-                )
-              }
-            />
-          </Field>
-        </div>
-      </details>
     </section>
+  );
+}
+
+/** What to bring instead, if a dish of the order is sold out. */
+function OtherDish({
+  cart,
+  onChange,
+}: {
+  cart: Cart;
+  onChange: (change: (cart: Cart) => Cart) => void;
+}) {
+  return (
+    <details>
+      <summary>Name another dish in case one is sold out</summary>
+      <div className="form-stack">
+        <Field label="Other dish">
+          <Input
+            maxLength={200}
+            value={cart.alternativeName}
+            onChange={(e) =>
+              onChange((old) => setAlternative(old, { alternativeName: e.target.value }))
+            }
+          />
+        </Field>
+        <Field label="Its price (৳)">
+          <Input
+            type="number"
+            min="0.01"
+            step="0.01"
+            placeholder="e.g. 80"
+            value={cart.alternativePrice}
+            onChange={(e) =>
+              onChange((old) => setAlternative(old, { alternativePrice: e.target.value }))
+            }
+          />
+        </Field>
+      </div>
+    </details>
   );
 }
 
@@ -835,6 +870,7 @@ export function TeacherOrders({ token }: { token: string }) {
   /** Mirrors the server's rule, so the button is not offered in vain. */
   const canCancel = (order: Order) =>
     order.status === 'CONFIRMED' &&
+    order.items.every((item) => item.status === 'PENDING') &&
     (order.orderDate > today ||
       (order.orderDate === today && (!deadlines.data || dhakaClock() < deadlines.data.cancelBy)));
   const [orders, setOrders] = useState<Order[]>([]);
@@ -1093,7 +1129,7 @@ export function TeacherBudget({ token }: { token: string }) {
                         </div>
                       </td>
                       <td className="cell-text">
-                        {entry.entryType === 'debit' ? '' : entry.reason}
+                        {entry.reason === 'Meal order' ? '' : entry.reason}
                       </td>
                       <td data-label="When">{dhakaTime(entry.createdAt)}</td>
                       <td

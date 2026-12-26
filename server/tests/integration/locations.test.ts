@@ -115,13 +115,20 @@ async function seedLocation(input: {
 async function seedOrder(
   locationId: number,
   status: 'CONFIRMED' | 'COLLECTED' | 'DELIVERED' | 'CANCELLED' = 'CONFIRMED',
+  daysAgo = 0,
 ): Promise<number> {
   const rows = await query<{ id: number }>(
-    `INSERT INTO orders (teacher_id, food_location_id, order_date, status, total_minor, cancelled_at)
-     VALUES ($1, $2, (now() AT TIME ZONE $3)::date, $4, 10000,
-             CASE WHEN $4 = 'CANCELLED' THEN now() ELSE NULL END)
+    `INSERT INTO orders (teacher_id, order_date, status, total_minor, cancelled_at)
+     VALUES ($1, (now() AT TIME ZONE $2)::date - $4::int, $3, 10000,
+             CASE WHEN $3 = 'CANCELLED' THEN now() ELSE NULL END)
      RETURNING id`,
-    [teacherId, locationId, TZ, status],
+    [teacherId, TZ, status, daysAgo],
+  );
+  await query(
+    `INSERT INTO order_items (order_id, food_location_id, item_name_snapshot,
+       unit_price_minor_snapshot, quantity, line_total_minor)
+     VALUES ($1, $2, 'Meal', 10000, 1, 10000)`,
+    [rows[0]!.id, locationId],
   );
 
   return rows[0]!.id;
@@ -553,12 +560,7 @@ describe('DELETE /api/locations/:id', () => {
 
   it('allows deletion when the only open order is from a past day', async () => {
     const id = await seedLocation({ name: uniqueName('Old Orders') });
-    // Send the order date from the source rather than "today".
-    await query(
-      `INSERT INTO orders (teacher_id, food_location_id, order_date, status, total_minor)
-       VALUES ($1, $2, (now() AT TIME ZONE $3)::date - 110, 'CONFIRMED', 10000)`,
-      [teacherId, id, TZ],
-    );
+    await seedOrder(id, 'CONFIRMED', 110);
 
     const res = await request(app).delete(`/api/locations/${id}`).set(authHeader(adminToken));
 

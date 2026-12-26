@@ -53,9 +53,8 @@ RESTART IDENTITY CASCADE;
 -- ---------------------------------------------------------------------------
 -- Application settings.
 --
--- Debt is enabled for the demo so the low-balance and debt paths can be
--- exercised: a teacher may overdraw up to 500 taka, for at most three
--- debt-incurring orders.
+-- As in a new installation: one order may exceed the balance, and the next has
+-- to wait until the account has been topped up.
 -- ---------------------------------------------------------------------------
 INSERT INTO app_settings (key, value, description) VALUES
   ('order_placement_deadline', '"12:30"',
@@ -63,11 +62,9 @@ INSERT INTO app_settings (key, value, description) VALUES
   ('order_cancellation_deadline', '"13:00"',
    'Latest clock time (Dhaka business time) an order may be cancelled. Enforced by the backend.'),
   ('negative_balance_allowed', 'true',
-   'Whether a teacher may place orders that push their remaining balance below zero.'),
-  ('max_debt_minor', '50000',
-   'Maximum permitted outstanding debt in minor units when negative balance is allowed. Zero means no debt permitted.'),
-  ('max_additional_orders', '3',
-   'Maximum number of additional orders a teacher may place beyond their balance when debt is allowed. Zero means no additional orders permitted.');
+   'Whether one order may exceed the balance. The next one has to wait until the balance is no longer below zero.'),
+  ('max_debt_minor', '0',
+   'How far below zero that order may take the balance, in minor units. Zero means no limit.');
 
 -- ---------------------------------------------------------------------------
 -- Demo users.
@@ -351,11 +348,11 @@ WITH v AS (
   SELECT (now() AT TIME ZONE 'Asia/Dhaka')::date AS today
 )
 INSERT INTO orders
-  (id, teacher_id, food_location_id, order_date, status, total_minor,
+  (id, teacher_id, order_date, status, total_minor,
    alternative_item_name, alternative_unit_price_minor, actual_cost_minor,
    delivery_confirmed_at, delivery_confirmed_by, confirmed_at, created_at, cancelled_at)
 SELECT
-  r.id, r.teacher_id, r.location_id, v.today + r.day_offset, r.status, r.total,
+  r.id, r.teacher_id, v.today + r.day_offset, r.status, r.total,
   r.alt_name, r.alt_price, r.actual_cost,
   CASE WHEN r.status = 'DELIVERED'
        THEN LEAST(timezone('UTC', v.today + r.day_offset + r.deliver_time), now()) END,
@@ -390,9 +387,10 @@ CROSS JOIN v;
 -- Order item snapshots for the hand-written orders.
 -- ---------------------------------------------------------------------------
 INSERT INTO order_items
-  (id, order_id, menu_item_id, item_name_snapshot,
+  (id, order_id, menu_item_id, food_location_id, item_name_snapshot,
    unit_price_minor_snapshot, quantity, line_total_minor, status)
-VALUES
+SELECT v.id, v.order_id, v.menu_item_id, m.food_location_id, v.name, v.price, v.quantity, v.line, v.status
+FROM (VALUES
   (1,  1,  7, 'মুরগির মাংস (ডাল)',  5000, 1, 5000, 'PENDING'),
   (2,  1,  4, 'ঘন ডাল',              1500, 1, 1500, 'PENDING'),
   (3,  2, 24, 'ডিম',                 2025, 1, 2025, 'COLLECTED'),
@@ -415,7 +413,9 @@ VALUES
   (20, 11, 20, 'হাফ প্লেট ভাত',       525, 1,  525, 'DELIVERED'),
   (21, 12, 12, 'পালং শাক',           2000, 2, 4000, 'DELIVERED'),
   (22, 13, 69, 'রুই মাছ',            5050, 2, 10100, 'DELIVERED'),
-  (23, 13, 40, 'ঘন ডাল',             1550, 1, 1550, 'DELIVERED');
+  (23, 13, 40, 'ঘন ডাল',             1550, 1, 1550, 'DELIVERED')
+) AS v(id, order_id, menu_item_id, name, price, quantity, line, status)
+JOIN menu_items m ON m.id = v.menu_item_id;
 
 -- ---------------------------------------------------------------------------
 -- Ledger for the hand-written orders: one placement debit per order,
@@ -434,29 +434,32 @@ SELECT o.teacher_id, NULL,
          ELSE o.created_at
        END
 FROM (VALUES
-  (1,  'debit',  -6500, 'Placement debit', 3, 'placed'),
-  (2,  'debit',  -4050, 'Placement debit', 5, 'placed'),
-  (3,  'debit', -10100, 'Placement debit', 6, 'placed'),
-  (4,  'debit',  -7150, 'Placement debit', 8, 'placed'),
+  (1,  'debit',  -6500, 'Meal order', 3, 'placed'),
+  (2,  'debit',  -4050, 'Meal order', 5, 'placed'),
+  (3,  'debit', -10100, 'Meal order', 6, 'placed'),
+  (4,  'debit',  -7150, 'Meal order', 8, 'placed'),
   (4,  'debit',   -350, 'Actual cost reconciliation (delivery)', 2, 'delivered'),
-  (5,  'debit',  -1000, 'Placement debit', 9, 'placed'),
+  (5,  'debit',  -1000, 'Meal order', 9, 'placed'),
   (5,  'refund',  1000, 'Order cancelled by the teacher before the cutoff', 9, 'cancelled'),
-  (6,  'debit',  -7000, 'Placement debit', 4, 'placed'),
-  (7,  'debit',  -7000, 'Placement debit', 3, 'placed'),
-  (8,  'debit',  -2700, 'Placement debit', 7, 'placed'),
-  (9,  'debit',  -6000, 'Placement debit', 3, 'placed'),
+  (6,  'debit',  -7000, 'Meal order', 4, 'placed'),
+  (7,  'debit',  -7000, 'Meal order', 3, 'placed'),
+  (8,  'debit',  -2700, 'Meal order', 7, 'placed'),
+  (9,  'debit',  -6000, 'Meal order', 3, 'placed'),
   (9,  'refund',  1500, 'Actual cost reconciliation (delivery)', 2, 'delivered'),
-  (10, 'debit',   -525, 'Placement debit', 6, 'placed'),
+  (10, 'debit',   -525, 'Meal order', 6, 'placed'),
   (10, 'refund',   525, 'Order cancelled by the teacher before the cutoff', 6, 'cancelled'),
-  (11, 'debit',  -2550, 'Placement debit', 3, 'placed'),
-  (12, 'debit',  -4000, 'Placement debit', 3, 'placed'),
-  (13, 'debit', -11650, 'Placement debit', 6, 'placed')
+  (11, 'debit',  -2550, 'Meal order', 3, 'placed'),
+  (12, 'debit',  -4000, 'Meal order', 3, 'placed'),
+  (13, 'debit', -11650, 'Meal order', 6, 'placed')
 ) AS x(order_id, entry_type, amount, reason, created_by, at_when)
 JOIN orders o ON o.id = x.order_id;
 
--- Order 4 was delivered costlier than estimated. Reconciliation mirrors the
--- app: total_minor moves to the actual cost and the difference is debited.
-UPDATE orders SET total_minor = actual_cost_minor WHERE id = 4;
+-- Order 4 cost more than on the menu and order 9 less. As in the app, the real
+-- cost is kept with the dish, the order's total follows, and only the
+-- difference was booked above.
+UPDATE order_items SET actual_cost_minor = 4425 WHERE id = 7;
+UPDATE order_items SET actual_cost_minor = 3500 WHERE id = 16;
+UPDATE orders SET total_minor = actual_cost_minor WHERE id IN (4, 9);
 
 -- ---------------------------------------------------------------------------
 -- Status history for the hand-written orders.
@@ -556,9 +559,9 @@ WHERE u.role = 'TEACHER'
   AND (EXTRACT(DAY FROM d.order_date)::int + u.id) % 7 <> 3;
 
 INSERT INTO orders
-  (teacher_id, food_location_id, order_date, status, total_minor,
+  (teacher_id, order_date, status, total_minor,
    delivery_confirmed_at, delivery_confirmed_by, confirmed_at, created_at)
-SELECT g.teacher_id, g.food_location_id, g.order_date, 'DELIVERED',
+SELECT g.teacher_id, g.order_date, 'DELIVERED',
        g.unit_price * g.quantity,
        timezone('UTC', g.order_date + time '07:05' + ((g.teacher_id % 5) * interval '4 minutes')),
        2,
@@ -567,9 +570,9 @@ SELECT g.teacher_id, g.food_location_id, g.order_date, 'DELIVERED',
 FROM seed_gen g;
 
 INSERT INTO order_items
-  (order_id, menu_item_id, item_name_snapshot,
+  (order_id, menu_item_id, food_location_id, item_name_snapshot,
    unit_price_minor_snapshot, quantity, line_total_minor, status)
-SELECT o.id, g.menu_item_id, mi.name, g.unit_price, g.quantity,
+SELECT o.id, g.menu_item_id, g.food_location_id, mi.name, g.unit_price, g.quantity,
        g.unit_price * g.quantity, 'DELIVERED'
 FROM seed_gen g
 JOIN orders o
@@ -653,12 +656,12 @@ FROM generate_series(0, 4) AS d;
 -- teachers are aligned to specific demonstration states via a single admin
 -- adjustment each (computed from the current totals, so this stays exact
 -- regardless of how the generated history sums up):
---   id 3  ->  5000 minor units (50 taka): the low-balance warning shows, yet new
---             orders still fit inside the debt policy.
---   id 6  -> -45000 minor units (-450 taka): inside the 500 taka debt cap, with the
---             approved 20000 allowance giving extra headroom.
---   id 17 -> -30000 minor units (-300 taka): the debt warning shows; the debt-order
---             cap has already been reached, so further debt orders are refused.
+--   id 3  ->  5000 minor units (50 taka): the low-balance warning shows, and one
+--             order may still exceed the balance.
+--   id 6  -> -45000 minor units (-450 taka): beyond the approved allowance of
+--             200 taka, so cash is needed before the next order.
+--   id 17 -> -30000 minor units (-300 taka): the debt warning shows, and nothing can
+--             be ordered until money has been added.
 -- ---------------------------------------------------------------------------
 WITH targets AS (
   SELECT * FROM (VALUES (3, 5000), (6, -45000), (17, -30000)) AS t(id, target)

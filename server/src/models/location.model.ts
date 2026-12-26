@@ -162,9 +162,10 @@ export async function countOpenOrders(
   today: string,
 ): Promise<number> {
   const { rows } = await db.query<{ count: number }>(
-    `SELECT count(*)::int AS count FROM orders
-      WHERE food_location_id = $1 AND order_date >= $2::date
-        AND status NOT IN ('DELIVERED', 'CANCELLED')`,
+    `SELECT count(*)::int AS count FROM orders o
+      WHERE o.order_date >= $2::date AND o.status NOT IN ('DELIVERED', 'CANCELLED')
+        AND EXISTS (SELECT 1 FROM order_items i
+                     WHERE i.order_id = o.id AND i.food_location_id = $1)`,
     [locationId, today],
   );
   return rows[0]!.count;

@@ -40,7 +40,7 @@ async function setPolicy(values: Record<string, unknown>) {
   expect(response.status).toBe(200);
 }
 
-const NO_DEBT = { negative_balance_allowed: false, max_debt_minor: 0, max_additional_orders: 0 };
+const NO_DEBT = { negative_balance_allowed: false, max_debt_minor: 0 };
 
 beforeEach(() => setPolicy(NO_DEBT));
 
@@ -53,7 +53,6 @@ async function order(teacher: Account, date = '2091-01-10', quantity = 1) {
   counter += 1;
   return api.call(teacher, 'post', '/orders', {
     orderDate: date,
-    foodLocationId: locationId,
     idempotencyKey: `rules-${counter}`,
     items: [{ menuItemId: itemId, quantity }],
   });
@@ -103,12 +102,12 @@ describe('policy settings', () => {
     await setPolicy({ max_debt_minor: 7_000 });
     const list = await api.call(admin, 'get', '/staff/settings');
     const settings = list.body.data as Array<{ key: string; value: unknown }>;
-    expect(settings).toHaveLength(5);
+    expect(settings).toHaveLength(4);
     expect(settings.find((s) => s.key === 'max_debt_minor')?.value).toBe(7_000);
   });
 
   it('refuses amounts beyond the limits and any non-administrator', async () => {
-    for (const values of [{ max_debt_minor: 10_000_001 }, { max_additional_orders: 101 }, {}]) {
+    for (const values of [{ max_debt_minor: 10_000_001 }, { max_debt_minor: -1 }, {}]) {
       expect((await api.call(admin, 'patch', '/staff/settings', { values })).status).toBe(400);
     }
     const byStaff = await api.call(staff, 'patch', '/staff/settings', { values: NO_DEBT });
@@ -117,50 +116,79 @@ describe('policy settings', () => {
 });
 
 describe('ordering below zero', () => {
-  it.each([
-    ['borrowing is off', { max_debt_minor: 5_000, max_additional_orders: 5 }],
-    ['the maximum debt is zero', { negative_balance_allowed: true, max_additional_orders: 5 }],
-    ['no debt orders are allowed', { negative_balance_allowed: true, max_debt_minor: 5_000 }],
-  ])('is refused while %s', async (_reason, policy) => {
-    await setPolicy({ ...NO_DEBT, ...policy });
+  const allow = (max_debt_minor = 0) =>
+    setPolicy({ negative_balance_allowed: true, max_debt_minor });
+
+  it('is refused while it is switched off', async () => {
+    await setPolicy({ ...NO_DEBT, max_debt_minor: 5_000 });
     const response = await order(await newTeacher());
     expect(response.status).toBe(422);
     expect(response.body.error.code).toBe('BUDGET_INSUFFICIENT');
   });
 
-  it('stops at the maximum debt', async () => {
-    await setPolicy({
-      negative_balance_allowed: true,
-      max_debt_minor: 2 * MEAL,
-      max_additional_orders: 10,
-    });
+  it('is possible once, then only after the debt has been paid in', async () => {
+    await allow();
     const teacher = await newTeacher();
+    await give('cash', teacher, 1_500);
+    expect((await order(teacher, undefined, 4)).status).toBe(201);
+    expect(await rowFor(teacher)).toMatchObject({ remaining: { amountMinor: -2_500 } });
+
+    const refused = await order(teacher);
+    expect(refused.status).toBe(422);
+    expect(refused.body.error.message).toContain('৳25.00 below zero');
+
+    // Part of the debt is not enough; what is owed comes off the money paid in.
+    await give('cash', teacher, 2_000);
+    expect((await order(teacher)).status).toBe(422);
+    await give('cash', teacher, 1_700);
+    expect(await rowFor(teacher)).toMatchObject({ remaining: { amountMinor: 1_200 } });
     expect((await order(teacher)).status).toBe(201);
     expect((await order(teacher)).status).toBe(201);
+    expect(await rowFor(teacher)).toMatchObject({ remaining: { amountMinor: -800 } });
     expect((await order(teacher)).status).toBe(422);
   });
 
-  it('counts debt orders since the balance was last clear, without cancelled ones', async () => {
-    await setPolicy({
-      negative_balance_allowed: true,
-      max_debt_minor: 50_000,
-      max_additional_orders: 2,
-    });
+  it('is possible again when that order is cancelled', async () => {
+    await allow();
     const teacher = await newTeacher();
     const first = await order(teacher);
-    expect((await order(teacher)).status).toBe(201);
     expect((await order(teacher)).status).toBe(422);
-
-    // A cancelled order no longer uses one of the permitted ones.
     await api.call(teacher, 'post', `/orders/${first.body.data.id}/cancel`, {});
     expect((await order(teacher)).status).toBe(201);
-    expect((await order(teacher)).status).toBe(422);
+  });
 
-    // Paying the debt off starts the count again.
-    expect((await give('cash', teacher, 2 * MEAL)).status).toBe(201);
-    expect((await order(teacher)).status).toBe(201);
-    expect((await order(teacher)).status).toBe(201);
-    expect((await order(teacher)).status).toBe(422);
+  it('is granted to only one of several orders sent at once', async () => {
+    await allow();
+    const teacher = await newTeacher();
+    const responses = await Promise.all([order(teacher), order(teacher), order(teacher)]);
+    expect(responses.map((r) => r.status).sort()).toEqual([201, 422, 422]);
+    expect(await rowFor(teacher)).toMatchObject({ remaining: { amountMinor: -MEAL } });
+  });
+
+  it('is cleared by the budget of the next month', async () => {
+    await allow();
+    const teacher = await newTeacher();
+    expect((await order(teacher, '2091-01-10', 3)).status).toBe(201);
+    expect((await order(teacher, '2091-02-10')).status).toBe(422);
+    await give('allocations', teacher, 5_000, { month: 2 });
+    expect((await order(teacher, '2091-02-10')).status).toBe(201);
+    expect(await rowFor(teacher, 2091, 2)).toMatchObject({ remaining: { amountMinor: 1_000 } });
+  });
+
+  it('goes no further than the maximum, and the teacher is told the limit', async () => {
+    await allow(2 * MEAL);
+    const teacher = await newTeacher();
+    const limit = async () =>
+      (await api.call(teacher, 'get', '/teacher/budget?year=2091&month=1')).body.data
+        .orderLimit as unknown;
+    await give('cash', teacher, MEAL);
+    expect(await limit()).toMatchObject({ amountMinor: 3 * MEAL });
+    expect((await order(teacher, undefined, 4)).status).toBe(422);
+    expect((await order(teacher, undefined, 3)).status).toBe(201);
+    expect(await limit()).toMatchObject({ amountMinor: 0 });
+    await give('cash', teacher, 2 * MEAL);
+    await allow();
+    expect(await limit()).toBeNull();
   });
 
   it('lets a personal allowance work by itself, up to its amount', async () => {

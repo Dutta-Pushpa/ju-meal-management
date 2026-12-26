@@ -94,7 +94,6 @@ function placeOrder(token: string, orderDate: string, idempotencyKey: string, qu
     .set(auth(token))
     .send({
       orderDate,
-      foodLocationId: locationId,
       idempotencyKey,
       items: [{ menuItemId: itemId, quantity }],
     });
@@ -117,6 +116,8 @@ async function itemStatuses(orderId: number): Promise<string[]> {
 
 beforeAll(async () => {
   await truncateAll();
+  // The balance itself is under test here, so no order may exceed it.
+  await query(`UPDATE app_settings SET value = 'false' WHERE key = 'negative_balance_allowed'`);
   db = createPool(config, silentLogger);
   app = createApp({ config, logger: silentLogger, db });
   passwordHash = await hashPassword(PASSWORD, 10);

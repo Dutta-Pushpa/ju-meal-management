@@ -48,7 +48,6 @@ async function placeOrder(date = DAY, notes?: string): Promise<number> {
   counter += 1;
   const response = await api.call(teacher, 'post', '/orders', {
     orderDate: date,
-    foodLocationId: locationId,
     idempotencyKey: `daily-${counter}`,
     items: [{ menuItemId: itemId, quantity: 2, notes }],
   });
@@ -157,7 +156,7 @@ describe('the order list', () => {
     expect(list.body.data[0]).toMatchObject({
       id,
       teacher: { fullName: 'Nusrat 100%' },
-      foodLocation: { name: 'Daily' },
+      foodLocations: [{ name: 'Daily' }],
       items: [
         {
           name: 'Meal',
@@ -208,15 +207,24 @@ describe('the order list', () => {
 });
 
 describe('correcting the cost of a delivered order', () => {
-  const adjust = (id: number, actualCostMinor: number, reason: string | undefined = 'price rose') =>
-    api.call(staff, 'patch', `/staff/orders/${id}/cost`, { actualCostMinor, reason });
+  const costs = async (id: number, actualCostMinor: number) => {
+    const [item] = await query<{ id: number }>(`SELECT id FROM order_items WHERE order_id = $1`, [
+      id,
+    ]);
+    return [{ id: item!.id, actualCostMinor }];
+  };
+  const adjust = async (id: number, actualCostMinor: number, reason = 'price rose') =>
+    api.call(staff, 'patch', `/staff/orders/${id}/cost`, {
+      items: await costs(id, actualCostMinor),
+      reason,
+    });
 
   it('charges or gives back the difference, and the order shows the new cost', async () => {
     const id = await placeOrder();
     expect((await adjust(id, 2_500)).status).toBe(422);
     await setStatus(id, 'COLLECTED');
     const before = await balance();
-    await setStatus(id, 'DELIVERED', { actualCostMinor: 2_200 });
+    await setStatus(id, 'DELIVERED', { items: await costs(id, 2_200) });
     expect(await balance()).toBe(before - 200);
 
     expect((await adjust(id, 2_700)).status).toBe(200);
@@ -230,7 +238,7 @@ describe('correcting the cost of a delivered order', () => {
     expect(ledger.body.data[0].reason).toContain('changed from ৳27.00 to ৳15.00: price rose');
     expect(
       await query(`SELECT id FROM audit_logs WHERE action = 'order.cost_adjusted'`),
-    ).toHaveLength(2);
+    ).toHaveLength(3);
   });
 
   it('needs a reason, a real change and a member of staff', async () => {
@@ -241,7 +249,7 @@ describe('correcting the cost of a delivered order', () => {
     expect((await adjust(id, 2_000)).status).toBe(400);
     expect((await adjust(id, -5)).status).toBe(400);
     const byTeacher = await api.call(teacher, 'patch', `/staff/orders/${id}/cost`, {
-      actualCostMinor: 0,
+      items: await costs(id, 0),
       reason: 'free',
     });
     expect(byTeacher.status).toBe(403);

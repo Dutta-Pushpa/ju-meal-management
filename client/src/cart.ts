@@ -4,9 +4,8 @@ import type { MenuItem } from './types';
 /**
  * The teacher's cart.
  *
- * It holds dishes from any number of food locations. An order belongs to exactly
- * one location, because each vendor is collected from separately, so the cart is
- * kept as one part per location and every part becomes its own order.
+ * It holds dishes from any number of food locations and becomes one order. The
+ * dishes are kept by location, because that is how they are shown and collected.
  */
 
 export interface CartLine {
@@ -20,19 +19,21 @@ export interface CartLine {
 export interface CartPart {
   locationId: number;
   locationName: string;
+  lines: CartLine[];
+}
+
+export interface Cart {
   /**
-   * Identifies this order to the server. It stays the same until the part is
+   * Identifies the order to the server. It stays the same until the cart is
    * changed, so pressing the button again after a lost answer returns the first
    * order instead of placing and charging for a second one.
    */
   key: string;
-  lines: CartLine[];
+  parts: CartPart[];
   /** A dish to bring if one is sold out, and its price in taka, as typed. */
   alternativeName: string;
   alternativePrice: string;
 }
-
-export type Cart = CartPart[];
 
 export const MAX_QUANTITY = 100;
 
@@ -43,11 +44,16 @@ export function newKey(): string {
     : `ju-meal-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
-/** Change one part. A part without dishes is dropped. */
+export function emptyCart(): Cart {
+  return { key: newKey(), parts: [], alternativeName: '', alternativePrice: '' };
+}
+
+/** Change the dishes from one location. A location without dishes is dropped. */
 function changePart(cart: Cart, locationId: number, change: (part: CartPart) => CartPart): Cart {
-  return cart
-    .map((part) => (part.locationId === locationId ? { ...change(part), key: newKey() } : part))
+  const parts = cart.parts
+    .map((part) => (part.locationId === locationId ? change(part) : part))
     .filter((part) => part.lines.length > 0);
+  return parts.length ? { ...cart, key: newKey(), parts } : emptyCart();
 }
 
 /** Set how many of a dish are wanted; zero takes it out. */
@@ -58,19 +64,12 @@ export function setQuantity(
   wanted: number,
 ): Cart {
   const quantity = Math.min(MAX_QUANTITY, Math.max(0, wanted));
-  const withPart = cart.some((part) => part.locationId === location.id)
+  const withPart = cart.parts.some((part) => part.locationId === location.id)
     ? cart
-    : [
+    : {
         ...cart,
-        {
-          locationId: location.id,
-          locationName: location.name,
-          key: newKey(),
-          lines: [],
-          alternativeName: '',
-          alternativePrice: '',
-        },
-      ];
+        parts: [...cart.parts, { locationId: location.id, locationName: location.name, lines: [] }],
+      };
   return changePart(withPart, location.id, (part) => {
     const known = part.lines.some((line) => line.menuItemId === dish.menuItemId);
     const lines = known
@@ -91,18 +90,13 @@ export function setNote(cart: Cart, locationId: number, menuItemId: number, note
 
 export function setAlternative(
   cart: Cart,
-  locationId: number,
-  alternative: Partial<Pick<CartPart, 'alternativeName' | 'alternativePrice'>>,
+  alternative: Partial<Pick<Cart, 'alternativeName' | 'alternativePrice'>>,
 ): Cart {
-  return changePart(cart, locationId, (part) => ({ ...part, ...alternative }));
-}
-
-export function removePart(cart: Cart, locationId: number): Cart {
-  return cart.filter((part) => part.locationId !== locationId);
+  return { ...cart, ...alternative, key: newKey() };
 }
 
 export function quantityOf(cart: Cart, locationId: number, menuItemId: number): number {
-  const part = cart.find((entry) => entry.locationId === locationId);
+  const part = cart.parts.find((entry) => entry.locationId === locationId);
   return part?.lines.find((line) => line.menuItemId === menuItemId)?.quantity ?? 0;
 }
 
@@ -111,15 +105,15 @@ export function partTotal(part: CartPart): number {
 }
 
 export function cartTotal(cart: Cart): number {
-  return cart.reduce((sum, part) => sum + partTotal(part), 0);
+  return cart.parts.reduce((sum, part) => sum + partTotal(part), 0);
 }
 
-export function dishCount(cart: Cart): number {
-  return cart.reduce((sum, part) => sum + part.lines.reduce((n, line) => n + line.quantity, 0), 0);
+export function dishCount(parts: CartPart[]): number {
+  return parts.reduce((sum, part) => sum + part.lines.reduce((n, line) => n + line.quantity, 0), 0);
 }
 
 /**
- * Compare a part with the menu as it is now. The cart may have been filled a
+ * Compare the dishes from one location with its menu as it is now. The cart may have been filled a
  * while ago: a dish that is gone is taken out and a new price is taken over, and
  * the teacher is told about both.
  */
@@ -128,7 +122,7 @@ export function refreshPart(
   locationId: number,
   menu: MenuItem[],
 ): { cart: Cart; changes: string[] } {
-  const part = cart.find((entry) => entry.locationId === locationId);
+  const part = cart.parts.find((entry) => entry.locationId === locationId);
   if (!part) return { cart, changes: [] };
   const changes: string[] = [];
   const lines = part.lines.flatMap((line) => {
@@ -146,29 +140,44 @@ export function refreshPart(
   return { cart: changePart(cart, locationId, (entry) => ({ ...entry, lines })), changes };
 }
 
-/** What is wrong with a part, if it cannot be ordered as it is. */
-export function partProblem(part: CartPart): string | undefined {
-  return part.alternativeName.trim() && !takaToMinor(part.alternativePrice)
-    ? `Enter a price for the other dish at ${part.locationName}, or leave its name blank.`
+/** What is wrong with the cart, if it cannot be ordered as it is. */
+export function cartProblem(cart: Cart): string | undefined {
+  return cart.alternativeName.trim() && !takaToMinor(cart.alternativePrice)
+    ? 'Enter a price for the other dish, or leave its name blank.'
     : undefined;
 }
 
-/** The request that turns one part into an order for a day. */
-export function orderRequest(part: CartPart, orderDate: string) {
-  const alternativeUnitPriceMinor = takaToMinor(part.alternativePrice);
+/**
+ * How the order fits the balance. `limitMinor` is the most the server accepts
+ * for one order now, or null for any amount.
+ */
+export function checkBalance(
+  totalMinor: number,
+  balanceMinor: number,
+  limitMinor: number | null,
+): { afterMinor: number; allowed: boolean; overdraft: boolean } {
+  const afterMinor = balanceMinor - totalMinor;
+  const allowed = limitMinor === null || totalMinor <= limitMinor;
+  return { afterMinor, allowed, overdraft: allowed && afterMinor < 0 };
+}
+
+/** The request that turns the cart into one order for a day. */
+export function orderRequest(cart: Cart, orderDate: string) {
+  const alternativeUnitPriceMinor = takaToMinor(cart.alternativePrice);
   return {
     orderDate,
-    foodLocationId: part.locationId,
-    items: part.lines.map((line) => ({
-      menuItemId: line.menuItemId,
-      quantity: line.quantity,
-      notes: line.note.trim() || undefined,
-    })),
-    ...(part.alternativeName.trim() && alternativeUnitPriceMinor
-      ? { alternativeItemName: part.alternativeName.trim(), alternativeUnitPriceMinor }
+    items: cart.parts.flatMap((part) =>
+      part.lines.map((line) => ({
+        menuItemId: line.menuItemId,
+        quantity: line.quantity,
+        notes: line.note.trim() || undefined,
+      })),
+    ),
+    ...(cart.alternativeName.trim() && alternativeUnitPriceMinor
+      ? { alternativeItemName: cart.alternativeName.trim(), alternativeUnitPriceMinor }
       : {}),
     // With the day, so a cart kept overnight can never match yesterday's order.
-    idempotencyKey: `${part.key}:${orderDate}`,
+    idempotencyKey: `${cart.key}:${orderDate}`,
   };
 }
 
@@ -183,9 +192,6 @@ function isPart(value: unknown): value is CartPart {
   return (
     typeof part?.locationId === 'number' &&
     typeof part.locationName === 'string' &&
-    typeof part.key === 'string' &&
-    typeof part.alternativeName === 'string' &&
-    typeof part.alternativePrice === 'string' &&
     Array.isArray(part.lines) &&
     part.lines.every(
       (line) =>
@@ -202,10 +208,17 @@ function isPart(value: unknown): value is CartPart {
 /** Read a stored cart. Anything that is not one counts as empty. */
 export function parseCart(stored: string | null): Cart {
   try {
-    const cart = JSON.parse(stored ?? '[]') as unknown;
-    return Array.isArray(cart) && cart.every(isPart) ? cart : [];
+    const cart = JSON.parse(stored ?? 'null') as Cart | null;
+    return typeof cart?.key === 'string' &&
+      typeof cart.alternativeName === 'string' &&
+      typeof cart.alternativePrice === 'string' &&
+      Array.isArray(cart.parts) &&
+      cart.parts.length > 0 &&
+      cart.parts.every(isPart)
+      ? cart
+      : emptyCart();
   } catch {
-    return [];
+    return emptyCart();
   }
 }
 
@@ -213,13 +226,13 @@ export function readCart(userId: number): Cart {
   try {
     return parseCart(localStorage.getItem(storageKey(userId)));
   } catch {
-    return [];
+    return emptyCart();
   }
 }
 
 export function storeCart(userId: number, cart: Cart): void {
   try {
-    if (cart.length) localStorage.setItem(storageKey(userId), JSON.stringify(cart));
+    if (cart.parts.length) localStorage.setItem(storageKey(userId), JSON.stringify(cart));
     else localStorage.removeItem(storageKey(userId));
   } catch {
     // Storage is full or switched off: the cart still works until the page closes.

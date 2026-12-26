@@ -69,6 +69,7 @@ export function OrdersPage({ token }: { token: string }) {
   }
 
   const pages = Math.max(1, Math.ceil((data?.meta.total ?? 0) / PAGE_SIZE));
+  const place = locations.data?.find((entry) => String(entry.id) === filters.locationId);
   const oneDay = filters.from === filters.to;
   const period = oneDay
     ? longDate(filters.from || todayInDhaka())
@@ -80,7 +81,7 @@ export function OrdersPage({ token }: { token: string }) {
     <>
       <PageHeader
         title="Orders"
-        description="Every order placed by the teachers. Update it after delivery, or correct what it cost."
+        description="Every order placed by the teachers. Update it after delivery, or correct the price of a dish."
         action={
           <Button
             variant="secondary"
@@ -160,8 +161,8 @@ export function OrdersPage({ token }: { token: string }) {
             <div>
               <h2>{period}</h2>
               <p>
-                {count(data.meta.total, 'order')}, {money(data.meta.totalAmount.amountMinor)} in
-                total
+                {count(data.meta.total, 'order')}, {money(data.meta.totalAmount.amountMinor)}{' '}
+                {place ? `for the dishes from ${place.name}` : 'in total'}
               </p>
             </div>
           </div>
@@ -195,7 +196,9 @@ export function OrdersPage({ token }: { token: string }) {
                     <td className="cell-text">
                       <OrderItems order={order} />
                     </td>
-                    <td data-label="Location">{order.foodLocation.name}</td>
+                    <td data-label="Location">
+                      {order.foodLocations.map((place) => place.name).join(', ')}
+                    </td>
                     <td className="cell-date" data-label={oneDay ? 'Ordered' : 'Day'}>
                       {oneDay ? (
                         // The day is in the heading; "25 Dec, 11:40" is only 11:40 here.
@@ -301,11 +304,14 @@ function OrdersByTeacher({ orders }: { orders: StaffOrder[] }) {
                     <tr key={order.id}>
                       <td>#{order.id}</td>
                       <td>{longDate(order.orderDate)}</td>
-                      <td>{order.foodLocation.name}</td>
+                      <td>{order.foodLocations.map((place) => place.name).join(', ')}</td>
                       <td>
                         {order.items.map((item, index) => (
                           <div key={index}>
                             {item.name} × {item.quantity} at {money(item.unitPrice.amountMinor)}
+                            {order.foodLocations.length > 1 && `, ${item.foodLocation.name}`}
+                            {item.cost.amountMinor !== item.lineTotal.amountMinor &&
+                              `, cost ${money(item.cost.amountMinor)}`}
                             {item.notes && ` (${item.notes})`}
                           </div>
                         ))}

@@ -86,6 +86,47 @@ describe('migration runner', () => {
     });
   });
 
+  it('moves the location and the real cost of existing orders to their dishes', async () => {
+    await inScratchDatabase('mixed', async (client) => {
+      const migrations = await readMigrations();
+      const position = migrations.findIndex((m) => m.filename.startsWith('0005'));
+      await applyMigrations(client, migrations.slice(0, position));
+      await client.query(`
+        INSERT INTO users (id, full_name, email, password_hash, role)
+          VALUES (1, 'T', 't@example.test', 'x', 'TEACHER');
+        INSERT INTO food_locations (id, name) VALUES (1, 'A'), (2, 'B');
+        INSERT INTO orders (id, teacher_id, food_location_id, order_date, status, total_minor)
+          VALUES (1, 1, 1, '2026-01-01', 'CONFIRMED', 300),
+                 (2, 1, 2, '2026-01-01', 'DELIVERED', 1000),
+                 (3, 1, 2, '2026-01-01', 'DELIVERED', 0);
+        INSERT INTO order_items (order_id, item_name_snapshot, unit_price_minor_snapshot, quantity, line_total_minor)
+          VALUES (1, 'a', 100, 3, 300),
+                 (2, 'b', 100, 1, 100), (2, 'c', 100, 1, 100), (2, 'd', 100, 1, 100),
+                 (3, 'e', 50, 1, 50);
+      `);
+      await applyMigrations(client, migrations);
+
+      const { rows } = await client.query(
+        `SELECT order_id::int, food_location_id::int AS place, actual_cost_minor::int AS cost, status
+           FROM order_items ORDER BY id`,
+      );
+      expect(rows).toEqual([
+        { order_id: 1, place: 1, cost: null, status: 'PENDING' },
+        { order_id: 2, place: 2, cost: 333, status: 'DELIVERED' },
+        { order_id: 2, place: 2, cost: 333, status: 'DELIVERED' },
+        { order_id: 2, place: 2, cost: 334, status: 'DELIVERED' },
+        { order_id: 3, place: 2, cost: 0, status: 'DELIVERED' },
+      ]);
+      const settings = await client.query(
+        `SELECT key, value FROM app_settings WHERE key LIKE '%debt%' OR key LIKE '%balance%' OR key LIKE 'max%' ORDER BY key`,
+      );
+      expect(settings.rows).toEqual([
+        { key: 'max_debt_minor', value: 0 },
+        { key: 'negative_balance_allowed', value: true },
+      ]);
+    });
+  });
+
   it('records a checksum and applied time for each migration', async () => {
     await inScratchDatabase('checksum', async (client) => {
       const migrations = await readMigrations();

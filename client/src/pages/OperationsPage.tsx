@@ -43,9 +43,6 @@ export function OperationsPage({ token, user }: { token: string; user: User }) {
   }, [token, date]);
   const actions = useOrderActions(token, reload);
 
-  const progress = (key: 'toCollect' | 'toDeliver' | 'delivered') =>
-    data?.orders.locations.reduce((sum, group) => sum + group.progress[key], 0) ?? 0;
-
   function collectAll(group: LocationOrders) {
     void actions.change(async () => {
       const { collected, skipped } = await api<{ collected: number; skipped: number }>(
@@ -58,9 +55,11 @@ export function OperationsPage({ token, user }: { token: string; user: User }) {
     });
   }
 
-  const toCollect = progress('toCollect');
-  const toDeliver = progress('toDeliver');
-  const delivered = progress('delivered');
+  const { toCollect, toDeliver, delivered } = data?.orders.progress ?? {
+    toCollect: 0,
+    toDeliver: 0,
+    delivered: 0,
+  };
 
   return (
     <>
@@ -224,23 +223,28 @@ export function OperationsPage({ token, user }: { token: string; user: User }) {
                 </thead>
                 <tbody>
                   {[...group.orders]
-                    .sort((a, b) => STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status))
+                    .sort((a, b) => STATUS_ORDER.indexOf(a.stage) - STATUS_ORDER.indexOf(b.stage))
                     .map((order) => (
-                      <tr key={order.id} className={rowClass(order.status)}>
+                      <tr key={order.id} className={rowClass(order.stage)}>
                         <td>
                           <Person name={order.teacher.fullName} detail={`Order #${order.id}`} />
                         </td>
                         <td className="cell-text">
-                          <OrderItems order={order} />
+                          <OrderItems order={order} locationId={group.location.id} />
                         </td>
                         <td>
-                          <StatusPill status={order.status} />
+                          <StatusPill status={order.stage} />
                         </td>
                         <td className="align-right cell-strong" data-label="Cost">
-                          {money(order.total.amountMinor)}
+                          {money(order.costHere.amountMinor)}
                         </td>
                         <td>
-                          <div className="button-row table-actions">{actions.buttons(order)}</div>
+                          <div className="button-row table-actions">
+                            {actions.buttons(order, {
+                              place: group.location,
+                              stage: order.stage,
+                            })}
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -327,9 +331,9 @@ function CollectionList({ group }: { group: LocationOrders }) {
                   {order.teacher.fullName} (#{order.id})
                 </td>
                 <td>
-                  <OrderItems order={order} />
+                  <OrderItems order={order} locationId={group.location.id} />
                 </td>
-                <td className="align-right">{money(order.total.amountMinor)}</td>
+                <td className="align-right">{money(order.costHere.amountMinor)}</td>
                 <td>________</td>
                 <td>☐</td>
               </tr>

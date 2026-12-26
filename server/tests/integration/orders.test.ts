@@ -47,8 +47,6 @@ let otherTeacherToken: string;
 let teacherId: number;
 let itemId: number;
 let locationId: number;
-let secondLocationId: number;
-let secondItemId: number;
 
 async function seedUser(
   email: string,
@@ -97,22 +95,22 @@ beforeAll(async () => {
   adminToken = await login('order-admin@juniv.edu');
   staffToken = await login('order-staff@juniv.edu');
 
-  await query(`INSERT INTO food_locations (name) VALUES ('Order location'), ('Other location')`);
+  await query(`INSERT INTO food_locations (name) VALUES ('Order location')`);
   const locations = await query<{ id: number; name: string }>(
-    `SELECT id, name FROM food_locations WHERE name IN ('Order location', 'Other location')`,
+    `SELECT id, name FROM food_locations WHERE name = 'Order location'`,
   );
   locationId = locations.find((location) => location.name === 'Order location')!.id;
-  secondLocationId = locations.find((location) => location.name === 'Other location')!.id;
   await query(
     `INSERT INTO menu_items (food_location_id, name, price_minor)
-     VALUES ($1, 'Meal', 1000), ($2, 'Other meal', 2000)`,
-    [locationId, secondLocationId],
+     VALUES ($1, 'Meal', 1000)`,
+    [locationId],
   );
   const items = await query<{ id: number; name: string }>(
-    `SELECT id, name FROM menu_items WHERE name IN ('Meal', 'Other meal')`,
+    `SELECT id, name FROM menu_items WHERE name = 'Meal'`,
   );
   itemId = items.find((item) => item.name === 'Meal')!.id;
-  secondItemId = items.find((item) => item.name === 'Other meal')!.id;
+  // These tests are about the plain budget; the overdraft has tests of its own.
+  await query(`UPDATE app_settings SET value = 'false' WHERE key = 'negative_balance_allowed'`);
   // Monthly allocation for the order's calendar month; the debit from order
   // placement is keyed to the same year/month.
   await query(
@@ -136,7 +134,6 @@ describe('POST /api/orders', () => {
   it('calculates prices on the server, debits once, and replays idempotently', async () => {
     const body = {
       orderDate: '2092-01-02',
-      foodLocationId: locationId,
       idempotencyKey: 'stable-order-key',
       totalMinor: 1,
       items: [{ menuItemId: itemId, quantity: 1, notes: 'less spicy' }],
@@ -164,7 +161,7 @@ describe('POST /api/orders', () => {
     });
     expect(staffList.body.data[0]).toMatchObject({
       teacher: { id: teacherId },
-      foodLocation: { id: locationId },
+      foodLocations: [{ id: locationId }],
       items: [{ name: 'Meal', quantity: 1 }],
     });
 
@@ -238,20 +235,6 @@ describe('POST /api/orders', () => {
     expect(insufficient.body.error.code).toBe('BUDGET_INSUFFICIENT');
     expect(await query('SELECT id FROM orders')).toHaveLength(1);
     expect(await query("SELECT id FROM budget_ledger WHERE entry_type = 'debit'")).toHaveLength(1);
-
-    const mixed = await request(app)
-      .post('/api/orders')
-      .set(auth(teacherToken))
-      .send({
-        ...body,
-        idempotencyKey: 'mixed',
-        items: [
-          { menuItemId: itemId, quantity: 1 },
-          { menuItemId: secondItemId, quantity: 1 },
-        ],
-      });
-    expect(mixed.status).toBe(422);
-    expect(mixed.body.error.code).toBe('MIXED_LOCATIONS');
 
     await query('UPDATE menu_items SET is_available = false WHERE id = $1', [itemId]);
     const unavailable = await request(app)
@@ -347,7 +330,7 @@ describe('POST /api/orders', () => {
         items: [{ menuItemId: itemId, quantity: 1 }],
       });
     expect(trackedOrder.status).toBe(201);
-    // Items can be tracked one by one while the order itself is still open.
+    // Items can be tracked one by one; the last one collected takes the order along.
     const itemIdForStatus = trackedOrder.body.data.items[0].id as number;
     const collectedItem = await request(app)
       .patch(`/api/staff/order-items/${itemIdForStatus}/status`)
@@ -359,12 +342,11 @@ describe('POST /api/orders', () => {
       .set(auth(staffToken))
       .send({ status: 'DELIVERED' });
     expect(deliveredItem.status).toBe(200);
-    const managed = await request(app)
+    const collectedAgain = await request(app)
       .patch(`/api/staff/orders/${trackedOrder.body.data.id}/status`)
       .set(auth(staffToken))
       .send({ status: 'COLLECTED', note: 'picked up' });
-    expect(managed.status).toBe(200);
-    expect(managed.body.data).toMatchObject({ oldStatus: 'CONFIRMED', status: 'COLLECTED' });
+    expect(collectedAgain.status).toBe(422);
     const delivered = await request(app)
       .patch(`/api/staff/orders/${trackedOrder.body.data.id}/status`)
       .set(auth(staffToken))
@@ -410,7 +392,6 @@ describe('POST /api/orders', () => {
       .set(auth(reconcilerToken))
       .send({
         orderDate: '2092-01-10',
-        foodLocationId: locationId,
         idempotencyKey: 'reconcile-cheaper',
         items: [{ menuItemId: itemId, quantity: 1 }],
         alternativeItemName: 'Veg Tehari',
@@ -435,7 +416,11 @@ describe('POST /api/orders', () => {
     const delivered = await request(app)
       .patch(`/api/staff/orders/${created.body.data.id}/status`)
       .set(auth(staffToken))
-      .send({ status: 'DELIVERED', actualCostMinor: 700, alternativeItemName: 'Egg Khichuri' });
+      .send({
+        status: 'DELIVERED',
+        items: [{ id: created.body.data.items[0].id, actualCostMinor: 700 }],
+        alternativeItemName: 'Egg Khichuri',
+      });
     expect(delivered.status).toBe(200);
 
     const entries = await query<{ entry_type: string; amount_minor: number }>(
@@ -467,7 +452,6 @@ describe('POST /api/orders', () => {
       .set(auth(reconcilerToken))
       .send({
         orderDate: '2092-01-11',
-        foodLocationId: locationId,
         idempotencyKey: 'reconcile-exact',
         items: [{ menuItemId: itemId, quantity: 1 }],
       });
@@ -503,7 +487,6 @@ describe('POST /api/orders', () => {
       .set(auth(reconcilerToken))
       .send({
         orderDate: '2092-01-12',
-        foodLocationId: locationId,
         idempotencyKey: 'reconcile-costlier',
         items: [{ menuItemId: itemId, quantity: 1 }],
       });
@@ -515,7 +498,10 @@ describe('POST /api/orders', () => {
     const deliveredCostlier = await request(app)
       .patch(`/api/staff/orders/${third.body.data.id}/status`)
       .set(auth(staffToken))
-      .send({ status: 'DELIVERED', actualCostMinor: 2000 });
+      .send({
+        status: 'DELIVERED',
+        items: [{ id: third.body.data.items[0].id, actualCostMinor: 2000 }],
+      });
     expect(deliveredCostlier.status).toBe(200);
     const costlierEntries = await query<{ entry_type: string; amount_minor: number }>(
       `SELECT entry_type, amount_minor FROM budget_ledger

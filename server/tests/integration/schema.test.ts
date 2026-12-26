@@ -229,14 +229,14 @@ describe('budget_ledger', () => {
 describe('orders and order_items', () => {
   beforeAll(async () => {
     await query(
-      `INSERT INTO orders (id, teacher_id, food_location_id, order_date, status, total_minor, confirmed_at)
-       VALUES (1, 3, 1, '2026-10-15', 'CONFIRMED', 30000, $1)`,
+      `INSERT INTO orders (id, teacher_id, order_date, status, total_minor, confirmed_at)
+       VALUES (1, 3, '2026-10-15', 'CONFIRMED', 30000, $1)`,
       [NOW],
     );
 
     await query(
-      `INSERT INTO order_items (order_id, menu_item_id, item_name_snapshot, unit_price_minor_snapshot, quantity, line_total_minor)
-       VALUES (1, 1, 'Chicken Meal', 15000, 2, 30000)`,
+      `INSERT INTO order_items (order_id, menu_item_id, food_location_id, item_name_snapshot, unit_price_minor_snapshot, quantity, line_total_minor)
+       VALUES (1, 1, 1, 'Chicken Meal', 15000, 2, 30000)`,
     );
 
     // These rows also carry explicit ids, so their sequences need catching up.
@@ -253,8 +253,8 @@ describe('orders and order_items', () => {
     await expect(
       inTransaction((c) =>
         c.query(
-          `INSERT INTO order_items (order_id, menu_item_id, item_name_snapshot, unit_price_minor_snapshot, quantity, line_total_minor)
-           VALUES (1, 2, 'Fish Meal', 18000, 1, 99999)`,
+          `INSERT INTO order_items (order_id, menu_item_id, food_location_id, item_name_snapshot, unit_price_minor_snapshot, quantity, line_total_minor)
+           VALUES (1, 2, 1, 'Fish Meal', 18000, 1, 99999)`,
         ),
       ),
     ).rejects.toThrow(/order_items_line_total_check/);
@@ -264,8 +264,8 @@ describe('orders and order_items', () => {
     await expect(
       inTransaction((c) =>
         c.query(
-          `INSERT INTO order_items (order_id, menu_item_id, item_name_snapshot, unit_price_minor_snapshot, quantity, line_total_minor)
-           VALUES (1, 2, 'Fish Meal', 18000, 0, 0)`,
+          `INSERT INTO order_items (order_id, menu_item_id, food_location_id, item_name_snapshot, unit_price_minor_snapshot, quantity, line_total_minor)
+           VALUES (1, 2, 1, 'Fish Meal', 18000, 0, 0)`,
         ),
       ),
     ).rejects.toThrow(/order_items_quantity_check/);
@@ -286,16 +286,16 @@ describe('orders and order_items', () => {
 
   it('prevents a duplicate order from the same idempotency key', async () => {
     await query(
-      `INSERT INTO orders (teacher_id, food_location_id, order_date, status, total_minor, confirmed_at, idempotency_key)
-       VALUES (4, 1, '2026-10-15', 'CONFIRMED', 10000, $1, 'retry-key-1')`,
+      `INSERT INTO orders (teacher_id, order_date, status, total_minor, confirmed_at, idempotency_key)
+       VALUES (4, '2026-10-15', 'CONFIRMED', 10000, $1, 'retry-key-1')`,
       [NOW],
     );
 
     await expect(
       inTransaction((c) =>
         c.query(
-          `INSERT INTO orders (teacher_id, food_location_id, order_date, status, total_minor, confirmed_at, idempotency_key)
-           VALUES (4, 1, '2026-10-15', 'CONFIRMED', 10000, $1, 'retry-key-1')`,
+          `INSERT INTO orders (teacher_id, order_date, status, total_minor, confirmed_at, idempotency_key)
+           VALUES (4, '2026-10-15', 'CONFIRMED', 10000, $1, 'retry-key-1')`,
           [NOW],
         ),
       ),
@@ -306,8 +306,8 @@ describe('orders and order_items', () => {
     await expect(
       inTransaction((c) =>
         c.query(
-          `INSERT INTO orders (teacher_id, food_location_id, order_date, status, total_minor, confirmed_at)
-           VALUES (4, 1, '2026-10-15', 'CONFIRMED', 10000, $1)`,
+          `INSERT INTO orders (teacher_id, order_date, status, total_minor, confirmed_at)
+           VALUES (4, '2026-10-15', 'CONFIRMED', 10000, $1)`,
           [NOW],
         ),
       ),
@@ -340,7 +340,7 @@ describe('app_settings', () => {
     expect(keys).toContain('order_cancellation_deadline');
     expect(keys).toContain('negative_balance_allowed');
     expect(keys).toContain('max_debt_minor');
-    expect(keys).toContain('max_additional_orders');
+    expect(keys).not.toContain('max_additional_orders');
 
     const deadline = rows.find((row) => row.key === 'order_placement_deadline');
     // value is jsonb, so pg parses the JSON string before the assertion sees it.

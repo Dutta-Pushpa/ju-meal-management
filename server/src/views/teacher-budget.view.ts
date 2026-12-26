@@ -4,7 +4,12 @@ import { monthLabel } from '../utils/dhaka-month.js';
 import { presentMoney } from '../utils/money.js';
 import { presentBalance } from './budget-admin.view.js';
 
-export function presentTeacherBudget(row: TeacherBudgetSummaryRow, year: number, month: number) {
+export function presentTeacherBudget(
+  row: TeacherBudgetSummaryRow,
+  year: number,
+  month: number,
+  orderLimitMinor: number | null,
+) {
   const yearMonth = `${year}-${String(month).padStart(2, '0')}`;
   // Day 0 of the next month is the last day of this one.
   const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
@@ -21,6 +26,8 @@ export function presentTeacherBudget(row: TeacherBudgetSummaryRow, year: number,
     ...presentBalance(row),
     available: presentMoney(row.available_minor),
     debtAllowance: presentMoney(row.debt_allowance_minor),
+    /** The most the next order may cost; `null` when there is no limit. */
+    orderLimit: orderLimitMinor === null ? null : presentMoney(orderLimitMinor),
   };
 }
 

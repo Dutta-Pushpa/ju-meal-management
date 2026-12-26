@@ -57,7 +57,6 @@ export function createOrder(deps: { db: Database }) {
     const result = await placeOrder(deps.db, {
       teacherId: actor.id,
       orderDate: requireBusinessDate(body['orderDate'], 'orderDate'),
-      foodLocationId: requireInt(body['foodLocationId'], 'foodLocationId', { min: 1 }),
       idempotencyKey: requireString(body['idempotencyKey'], 'idempotencyKey', { maxLength: 200 }),
       items,
       alternativeItemName,

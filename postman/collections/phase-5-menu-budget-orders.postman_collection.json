@@ -515,7 +515,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\"orderDate\":\"{{orderDate}}\",\"foodLocationId\":{{locationId}},\"idempotencyKey\":\"newman-first-{{runId}}\",\"items\":[{\"menuItemId\":{{menuItemId}},\"quantity\":2}]}"
+              "raw": "{\"orderDate\":\"{{orderDate}}\",\"idempotencyKey\":\"newman-first-{{runId}}\",\"items\":[{\"menuItemId\":{{menuItemId}},\"quantity\":2}]}"
             },
             "url": "{{baseUrl}}/api/orders"
           }
@@ -542,7 +542,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\"orderDate\":\"{{orderDate}}\",\"foodLocationId\":{{locationId}},\"idempotencyKey\":\"newman-first-{{runId}}\",\"items\":[{\"menuItemId\":{{menuItemId}},\"quantity\":2}]}"
+              "raw": "{\"orderDate\":\"{{orderDate}}\",\"idempotencyKey\":\"newman-first-{{runId}}\",\"items\":[{\"menuItemId\":{{menuItemId}},\"quantity\":2}]}"
             },
             "url": "{{baseUrl}}/api/orders",
             "description": "The same idempotency key returns the first order, so a double click never orders twice."
@@ -590,7 +590,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\"orderDate\":\"{{orderDate}}\",\"foodLocationId\":{{locationId}},\"idempotencyKey\":\"newman-staff-{{runId}}\",\"items\":[{\"menuItemId\":{{menuItemId}},\"quantity\":1}]}"
+              "raw": "{\"orderDate\":\"{{orderDate}}\",\"idempotencyKey\":\"newman-staff-{{runId}}\",\"items\":[{\"menuItemId\":{{menuItemId}},\"quantity\":1}]}"
             },
             "url": "{{baseUrl}}/api/orders"
           }
@@ -617,13 +617,40 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\"orderDate\":\"2020-01-01\",\"foodLocationId\":{{locationId}},\"idempotencyKey\":\"newman-past-{{runId}}\",\"items\":[{\"menuItemId\":{{menuItemId}},\"quantity\":1}]}"
+              "raw": "{\"orderDate\":\"2020-01-01\",\"idempotencyKey\":\"newman-past-{{runId}}\",\"items\":[{\"menuItemId\":{{menuItemId}},\"quantity\":1}]}"
             },
             "url": "{{baseUrl}}/api/orders"
           }
         },
         {
-          "name": "More than the budget allows is refused",
+          "name": "One order may exceed the balance",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 201', () => pm.response.to.have.status(201));",
+                  "pm.environment.set('overdraftOrderId', String(pm.response.json().data.id));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{newUserToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"orderDate\":\"{{orderDate}}\",\"idempotencyKey\":\"newman-big-{{runId}}\",\"items\":[{\"menuItemId\":{{menuItemId}},\"quantity\":100}]}"
+            },
+            "url": "{{baseUrl}}/api/orders"
+          }
+        },
+        {
+          "name": "The next one is refused until money is added",
           "event": [
             {
               "listen": "test",
@@ -644,9 +671,30 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\"orderDate\":\"{{orderDate}}\",\"foodLocationId\":{{locationId}},\"idempotencyKey\":\"newman-big-{{runId}}\",\"items\":[{\"menuItemId\":{{menuItemId}},\"quantity\":100}]}"
+              "raw": "{\"orderDate\":\"{{orderDate}}\",\"idempotencyKey\":\"newman-next-{{runId}}\",\"items\":[{\"menuItemId\":{{menuItemId}},\"quantity\":1}]}"
             },
             "url": "{{baseUrl}}/api/orders"
+          }
+        },
+        {
+          "name": "Cancel the order that exceeded the balance",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('status is 200', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{newUserToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"reason\":\"Changed my mind\"}" },
+            "url": "{{baseUrl}}/api/orders/{{overdraftOrderId}}/cancel"
           }
         },
         {
@@ -671,7 +719,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\"orderDate\":\"{{orderDate}}\",\"foodLocationId\":{{locationId}},\"idempotencyKey\":\"newman-zero-{{runId}}\",\"items\":[{\"menuItemId\":{{menuItemId}},\"quantity\":0}]}"
+              "raw": "{\"orderDate\":\"{{orderDate}}\",\"idempotencyKey\":\"newman-zero-{{runId}}\",\"items\":[{\"menuItemId\":{{menuItemId}},\"quantity\":0}]}"
             },
             "url": "{{baseUrl}}/api/orders"
           }
@@ -685,7 +733,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('status is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('post: still one order', () => pm.expect(pm.response.json().meta.total).to.eql(1));"
+                  "pm.test('post: only the two accepted orders', () => pm.expect(pm.response.json().meta.total).to.eql(2));"
                 ]
               }
             }

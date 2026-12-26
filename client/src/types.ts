@@ -46,13 +46,18 @@ export interface OrderItem {
   menuItemId?: number | null;
   name: string;
   quantity: number;
-  unitPrice?: Money;
-  lineTotal?: Money;
+  unitPrice: Money;
+  /** At the menu price. */
+  lineTotal: Money;
+  /** What is charged: the real cost, once staff have recorded another one. */
+  cost: Money;
+  status: 'PENDING' | 'COLLECTED' | 'DELIVERED';
+  foodLocation: { id: number; name: string };
 }
 export interface Order {
   id: number;
   orderDate: string;
-  foodLocation: { id: number; name: string };
+  foodLocations: Array<{ id: number; name: string }>;
   status: OrderStatus;
   total: Money;
   items: OrderItem[];
@@ -71,6 +76,8 @@ export interface BudgetSummary {
   refunded: Money;
   available: Money;
   debtAllowance: Money;
+  /** The most the next order may cost; null when there is no limit. */
+  orderLimit: Money | null;
 }
 export interface LedgerEntry {
   id: number;
@@ -88,7 +95,7 @@ export interface LedgerEntry {
 export interface StaffOrder {
   id: number;
   teacher: { id: number; fullName: string };
-  foodLocation: { id: number; name: string };
+  foodLocations: Array<{ id: number; name: string }>;
   orderDate: string;
   status: OrderStatus;
   /** What the teacher is charged; the actual cost once it is known. */
@@ -98,28 +105,35 @@ export interface StaffOrder {
   /** The fallback dish the teacher declared when ordering, if any. */
   alternativeItemName: string | null;
   alternativeUnitPrice: Money | null;
-  items: Array<{
-    name: string;
-    quantity: number;
-    unitPrice: Money;
-    lineTotal: Money;
-    notes: string | null;
-  }>;
+  items: Array<OrderItem & { notes: string | null }>;
   confirmedAt: string;
   deliveredAt: string | null;
   deliveredBy: string | null;
+}
+interface Progress {
+  toCollect: number;
+  toDeliver: number;
+  delivered: number;
+}
+/** An order at one of its locations. */
+export interface OrderAtLocation extends StaffOrder {
+  /** How far the dishes from this location are; the order itself may be behind. */
+  stage: Exclude<OrderStatus, 'CANCELLED'>;
+  costHere: Money;
 }
 export interface LocationOrders {
   location: { id: number; name: string };
   teacherCount: number;
   total: Money;
-  progress: { toCollect: number; toDeliver: number; delivered: number };
+  progress: Progress;
   itemSummary: Array<{ name: string; quantity: number; toCollect: number }>;
-  orders: StaffOrder[];
+  orders: OrderAtLocation[];
 }
 export interface GroupedOrders {
   date: string;
   orderCount: number;
+  /** Every order once, however many locations it is from. */
+  progress: Progress;
   locations: LocationOrders[];
   dailyTotal: Money;
 }

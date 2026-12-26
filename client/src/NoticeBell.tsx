@@ -68,15 +68,13 @@ async function loadNotices(token: string, user: User): Promise<Notice[]> {
         })
       : undefined,
   ]);
-  const open = (key: 'toCollect' | 'toDeliver') =>
-    grouped.locations.reduce((sum, group) => sum + group.progress[key], 0);
   return [
     ...deliveryNotices({
       role: user.role,
       userId: user.id,
       day: routine.days[0],
-      toCollect: open('toCollect'),
-      toDeliver: open('toDeliver'),
+      toCollect: grouped.progress.toCollect,
+      toDeliver: grouped.progress.toDeliver,
       overdue,
     }),
     ...(budgets && requests ? budgetNotices(budgets.meta, requests.meta.total) : []),

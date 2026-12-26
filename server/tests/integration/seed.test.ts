@@ -141,37 +141,30 @@ describe('seed data', () => {
     }
   });
 
-  it('makes every ledger debit agree with its order total', async () => {
+  it('charges for every order exactly its total, and nothing for a cancelled one', async () => {
     const rows = await query<{ mismatches: string }>(`
       WITH debits AS (
         SELECT order_id, SUM(amount_minor) AS total
         FROM budget_ledger
-        WHERE entry_type = 'debit'
+        WHERE entry_type IN ('debit', 'refund')
         GROUP BY order_id
       )
       SELECT count(*)::text AS mismatches
       FROM orders o
       LEFT JOIN debits d ON d.order_id = o.id
-      WHERE COALESCE(d.total, 0) <> -o.total_minor
+      WHERE COALESCE(d.total, 0) <> CASE WHEN o.status = 'CANCELLED' THEN 0 ELSE -o.total_minor END
     `);
 
     expect(Number(rows[0]?.mismatches)).toBe(0);
   });
 
   it('makes every order total agree with the sum of its line items', async () => {
-    // Reconciled orders are the exception: delivery moves total_minor to the
-    // actual cost, which may differ from the estimated line-item sum.
     const rows = await query<{ mismatches: string }>(`
-      WITH sums AS (
-        SELECT o.id, o.total_minor, o.actual_cost_minor, SUM(i.line_total_minor) AS line_sum
-        FROM orders o
-        JOIN order_items i ON i.order_id = o.id
-        GROUP BY o.id, o.total_minor, o.actual_cost_minor
-      )
       SELECT count(*)::text AS mismatches
-      FROM sums
-      WHERE line_sum <> total_minor
-        AND (actual_cost_minor IS NULL OR actual_cost_minor <> total_minor)
+      FROM orders o
+      WHERE o.total_minor IS DISTINCT FROM (
+        SELECT SUM(COALESCE(i.actual_cost_minor, i.line_total_minor))
+        FROM order_items i WHERE i.order_id = o.id)
     `);
 
     expect(Number(rows[0]?.mismatches)).toBe(0);
@@ -194,16 +187,10 @@ describe('seed data', () => {
         HAVING SUM(amount_minor) < 0`,
     );
 
-    if (!negativeAllowed) {
-      // Debt disabled: nobody may be negative at all.
-      expect(negatives).toEqual([]);
-      return;
-    }
-
-    // Debt enabled: overdraws are allowed up to the configured cap.
-    for (const row of negatives) {
-      expect(Number(row.balance)).toBeGreaterThanOrEqual(-maxDebtMinor);
-    }
+    // Switched off, nobody may be negative at all; switched on, zero means no limit.
+    if (negativeAllowed && maxDebtMinor === 0) return;
+    const lowest = negativeAllowed ? -maxDebtMinor : 0;
+    for (const row of negatives) expect(Number(row.balance)).toBeGreaterThanOrEqual(lowest);
   });
 
   it('mirrors every allocation with a matching ledger entry', async () => {
@@ -261,11 +248,11 @@ describe('seed data', () => {
     const rows = await query<{ mismatches: string }>(`
       WITH debits AS (
         SELECT order_id, SUM(amount_minor) AS total
-        FROM budget_ledger WHERE entry_type = 'debit' GROUP BY order_id
+        FROM budget_ledger WHERE entry_type IN ('debit', 'refund') GROUP BY order_id
       )
       SELECT count(*)::text AS mismatches
       FROM orders o LEFT JOIN debits d ON d.order_id = o.id
-      WHERE COALESCE(d.total, 0) <> -o.total_minor
+      WHERE COALESCE(d.total, 0) <> CASE WHEN o.status = 'CANCELLED' THEN 0 ELSE -o.total_minor END
     `);
 
     expect(Number(rows[0]?.mismatches)).toBe(0);

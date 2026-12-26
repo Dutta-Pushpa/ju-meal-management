@@ -4,6 +4,7 @@ import { currentUser } from '../middleware/auth.js';
 import { badRequest, forbidden } from '../utils/errors.js';
 import { requireInt } from '../utils/validation.js';
 import { getTeacherBudget, getTeacherLedger } from '../services/teacher-budget.service.js';
+import { getOrderLimit } from '../services/order.service.js';
 import { presentTeacherBudget, presentTeacherLedgerEntry } from '../views/teacher-budget.view.js';
 import { listBudgetPeriods } from '../models/budget.model.js';
 import { currentDhakaMonth } from '../utils/dhaka-month.js';
@@ -15,7 +16,8 @@ export function getBudget(db: Database) {
     const actor = currentUser(req);
     const { teacherId, year, month } = readIds(req, actor.id, actor.role);
     const summary = await getTeacherBudget(db, teacherId, year, month);
-    res.status(200).json({ data: presentTeacherBudget(summary, year, month) });
+    const { limitMinor } = await getOrderLimit(db, teacherId, { year, month });
+    res.status(200).json({ data: presentTeacherBudget(summary, year, month, limitMinor) });
   };
 }
 

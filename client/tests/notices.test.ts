@@ -37,7 +37,8 @@ void test('a teacher hears about debt and a low balance, never both', () => {
 });
 
 void test('the deadline is announced in its last hour, unless something is ordered', () => {
-  const order = (status: string) => ({ id: 7, status, foodLocation: { name: 'Bottola' } }) as Order;
+  const order = (status: string) =>
+    ({ id: 7, status, foodLocations: [{ id: 1, name: 'Bottola' }] }) as Order;
   assert.deepEqual(teacher(500, { clock: '11:29' }), []);
   assert.deepEqual(teacher(500, { clock: '11:30' }), ['deadline']);
   assert.deepEqual(teacher(500, { clock: '12:30' }), []);

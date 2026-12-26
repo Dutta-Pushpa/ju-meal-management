@@ -48,7 +48,6 @@ let teacherId: number;
 let teacher2Id: number;
 let teacher3Id: number;
 let teacher4Id: number;
-let locationId: number;
 let sequence = 0;
 
 function unique(prefix: string): string {
@@ -118,11 +117,6 @@ beforeAll(async () => {
   teacher2Id = await seedUser('teacher2@juniv.edu', 'TEACHER');
   teacher3Id = await seedUser('teacher3@juniv.edu', 'TEACHER');
   teacher4Id = await seedUser('teacher4@juniv.edu', 'TEACHER');
-  locationId = (
-    await query<{ id: number }>(
-      `INSERT INTO food_locations (name) VALUES ('Budget Test Location') RETURNING id`,
-    )
-  )[0]!.id;
   adminToken = await login('admin@juniv.edu');
   staffToken = await login('staff@juniv.edu');
   teacherToken = await login('teacher@juniv.edu');
@@ -348,12 +342,12 @@ describe('GET /api/staff/budgets/monthly', () => {
 describe('GET /api/staff/budgets/transactions', () => {
   it('lists successful orders of the month with transaction ids and filters', async () => {
     await query(
-      `INSERT INTO orders (teacher_id, food_location_id, order_date, status, total_minor, cancelled_at)
-       VALUES ($1, $3, '2090-04-10', 'PENDING', 8500, NULL),
-              ($1, $3, '2090-04-12', 'DELIVERED', 12000, NULL),
-              ($1, $3, '2090-04-14', 'CANCELLED', 9000, now()),
-              ($2, $3, '2090-04-16', 'PENDING', 4000, NULL)`,
-      [teacherId, teacher2Id, locationId],
+      `INSERT INTO orders (teacher_id, order_date, status, total_minor, cancelled_at)
+       VALUES ($1, '2090-04-10', 'PENDING', 8500, NULL),
+              ($1, '2090-04-12', 'DELIVERED', 12000, NULL),
+              ($1, '2090-04-14', 'CANCELLED', 9000, now()),
+              ($2, '2090-04-16', 'PENDING', 4000, NULL)`,
+      [teacherId, teacher2Id],
     );
 
     const response = await request(app)

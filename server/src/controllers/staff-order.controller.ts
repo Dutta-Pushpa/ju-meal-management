@@ -13,6 +13,7 @@ import {
 } from '../utils/validation.js';
 import { cancelOrder as cancelOrderService } from '../services/order.service.js';
 import { MAX_ENTRY_MINOR } from '../services/budget-admin.service.js';
+import type { ItemCost } from '../models/staff-order.model.js';
 import { presentMoney } from '../utils/money.js';
 import {
   readEnumQuery,
@@ -104,17 +105,31 @@ export function collectLocation(db: Database) {
   };
 }
 
-/** PATCH /staff/orders/:id/cost: what a delivered order really cost. */
+/** `[{ id, actualCostMinor }]`: what dishes of an order really cost. */
+function readCosts(value: unknown): ItemCost[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > 100) {
+    throw badRequest('items must contain between 1 and 100 entries.');
+  }
+  return value.map((raw, index) => {
+    const line = requireObject(raw, `items[${index}]`);
+    return {
+      itemId: requireInt(line['id'], `items[${index}].id`, { min: 1 }),
+      costMinor: requireInt(line['actualCostMinor'], `items[${index}].actualCostMinor`, {
+        min: 0,
+        max: MAX_ENTRY_MINOR,
+      }),
+    };
+  });
+}
+
+/** PATCH /staff/orders/:id/cost: what collected or delivered dishes really cost. */
 export function patchStaffOrderCost(db: Database) {
   return async (req: Request, res: Response): Promise<void> => {
     const orderId = readPathId(req);
     const body = requireObject(req.body ?? {}, 'body');
     const result = await adjustOrderCost(db, {
       orderId,
-      actualCostMinor: requireInt(body['actualCostMinor'], 'actualCostMinor', {
-        min: 0,
-        max: MAX_ENTRY_MINOR,
-      }),
+      costs: readCosts(body['items']),
       reason: requireString(body['reason'], 'reason', { maxLength: 300 }),
       actorId: currentUser(req).id,
     });
@@ -151,18 +166,12 @@ export function patchStaffOrderStatus(deps: { db: Database; config: AppConfig })
     if (status === 'CONFIRMED') {
       throw unprocessable('INVALID_STATUS_TRANSITION', 'Orders cannot be moved back to confirmed.');
     }
-    // Delivery may reconcile the billed cost: the staff member can enter the
-    // actual cost of what was really delivered and name the alternative item
-    // that was supplied. Only relevant when delivering.
-    let actualCostMinor: number | undefined;
+    // Delivery may settle the real cost of the dishes and name what was served
+    // instead of one. Collecting may be limited to one location.
+    let costs: ItemCost[] | undefined;
     let alternativeItemName: string | undefined;
     if (status === 'DELIVERED') {
-      if (body['actualCostMinor'] !== undefined) {
-        actualCostMinor = requireInt(body['actualCostMinor'], 'actualCostMinor', {
-          min: 0,
-          max: MAX_ENTRY_MINOR,
-        });
-      }
+      if (body['items'] !== undefined) costs = readCosts(body['items']);
       if (body['alternativeItemName'] !== undefined) {
         alternativeItemName = requireString(body['alternativeItemName'], 'alternativeItemName', {
           maxLength: 200,
@@ -174,7 +183,11 @@ export function patchStaffOrderStatus(deps: { db: Database; config: AppConfig })
       status,
       actorId: actor.id,
       note,
-      actualCostMinor,
+      locationId:
+        status === 'COLLECTED' && body['locationId'] !== undefined
+          ? requireInt(body['locationId'], 'locationId', { min: 1 })
+          : undefined,
+      costs,
       alternativeItemName,
     });
     res

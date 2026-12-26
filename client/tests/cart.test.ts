@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  cartProblem,
   cartTotal,
+  checkBalance,
   dishCount,
+  emptyCart,
   orderRequest,
   parseCart,
-  partProblem,
   quantityOf,
   refreshPart,
-  removePart,
   setAlternative,
   setNote,
   setQuantity,
@@ -33,7 +34,7 @@ const menuItem = (id: number, name: string, amountMinor: number): MenuItem => ({
 });
 
 function filled(): Cart {
-  let cart = setQuantity([], prantik, pizza, 1);
+  let cart = setQuantity(emptyCart(), prantik, pizza, 1);
   cart = setQuantity(cart, prantik, coffee, 2);
   return setQuantity(cart, gerua, rice, 2);
 }
@@ -41,68 +42,84 @@ function filled(): Cart {
 void test('dishes from several locations stay in one cart', () => {
   const cart = filled();
   assert.deepEqual(
-    cart.map((part) => part.locationName),
+    cart.parts.map((part) => part.locationName),
     ['Prantik', 'Gerua'],
   );
   assert.equal(cartTotal(cart), 18_000 + 10_000 + 2_000);
-  assert.equal(dishCount(cart), 5);
+  assert.equal(dishCount(cart.parts), 5);
   assert.equal(quantityOf(cart, prantik.id, coffee.menuItemId), 2);
 });
 
-void test('every location becomes an order of its own', () => {
-  const requests = filled().map((part) => orderRequest(part, '2091-01-10'));
+void test('the whole cart becomes one order, whatever the locations', () => {
+  const request = orderRequest(filled(), '2091-01-10');
   assert.deepEqual(
-    requests.map((r) => [r.foodLocationId, r.items.map((item) => item.menuItemId)]),
+    request.items.map((item) => [item.menuItemId, item.quantity]),
     [
-      [12, [1, 2]],
-      [11, [3]],
+      [1, 1],
+      [2, 2],
+      [3, 2],
     ],
   );
-  assert.notEqual(requests[0].idempotencyKey, requests[1].idempotencyKey);
+});
+
+void test('an order may exceed the balance as far as the server allows', () => {
+  assert.deepEqual(checkBalance(300, 500, null), {
+    afterMinor: 200,
+    allowed: true,
+    overdraft: false,
+  });
+  assert.deepEqual(checkBalance(700, 500, null), {
+    afterMinor: -200,
+    allowed: true,
+    overdraft: true,
+  });
+  assert.equal(checkBalance(700, 500, 600).allowed, false);
+  assert.equal(checkBalance(1, -200, 0).allowed, false);
+  assert.equal(checkBalance(700, 500, 600).overdraft, false);
 });
 
 void test('taking out the last dish of a location removes the location', () => {
   const cart = setQuantity(filled(), gerua, rice, 0);
   assert.deepEqual(
-    cart.map((part) => part.locationId),
+    cart.parts.map((part) => part.locationId),
     [12],
   );
-  assert.equal(removePart(cart, 12).length, 0);
+  const empty = setQuantity(setQuantity(cart, prantik, pizza, 0), prantik, coffee, 0);
+  assert.equal(empty.parts.length, 0);
 });
 
 void test('a quantity stays between nothing and one hundred', () => {
-  assert.equal(quantityOf(setQuantity([], gerua, rice, 500), 11, 3), 100);
-  assert.equal(setQuantity([], gerua, rice, -1).length, 0);
+  assert.equal(quantityOf(setQuantity(emptyCart(), gerua, rice, 500), 11, 3), 100);
+  assert.equal(setQuantity(emptyCart(), gerua, rice, -1).parts.length, 0);
 });
 
 void test('sending an unchanged order again repeats its key', () => {
   const cart = filled();
   const reloaded = parseCart(JSON.stringify(cart));
-  const key = (c: Cart, index: number) => orderRequest(c[index], '2091-01-10').idempotencyKey;
-  assert.equal(key(reloaded, 0), key(cart, 0));
-
-  // Only the part that was changed is a new order.
-  const changed = setNote(cart, 12, 1, 'less spicy');
-  assert.notEqual(key(changed, 0), key(cart, 0));
-  assert.equal(key(changed, 1), key(cart, 1));
+  const key = (c: Cart) => orderRequest(c, '2091-01-10').idempotencyKey;
+  assert.equal(key(reloaded), key(cart));
+  assert.notEqual(key(setNote(cart, 12, 1, 'less spicy')), key(cart));
+  assert.notEqual(key(setAlternative(cart, { alternativeName: 'Pasta' })), key(cart));
+  // The same dishes chosen again are a new order.
+  assert.notEqual(key(filled()), key(cart));
 });
 
 void test('the same cart on another day is another order', () => {
-  const [part] = filled();
+  const cart = filled();
   assert.notEqual(
-    orderRequest(part, '2091-01-10').idempotencyKey,
-    orderRequest(part, '2091-01-11').idempotencyKey,
+    orderRequest(cart, '2091-01-10').idempotencyKey,
+    orderRequest(cart, '2091-01-11').idempotencyKey,
   );
 });
 
-void test('another dish needs a price, and belongs to one location', () => {
-  const named = setAlternative(filled(), 12, { alternativeName: 'Pasta' });
-  assert.match(partProblem(named[0]) ?? '', /Prantik/);
-  const priced = setAlternative(named, 12, { alternativePrice: '90' });
-  assert.equal(partProblem(priced[0]), undefined);
-  const first = orderRequest(priced[0], '2091-01-10');
-  assert.ok('alternativeItemName' in first && first.alternativeUnitPriceMinor === 9_000);
-  assert.ok(!('alternativeItemName' in orderRequest(priced[1], '2091-01-10')));
+void test('another dish needs a price', () => {
+  const named = setAlternative(filled(), { alternativeName: 'Pasta' });
+  assert.match(cartProblem(named) ?? '', /price/);
+  assert.ok(!('alternativeItemName' in orderRequest(named, '2091-01-10')));
+  const priced = setAlternative(named, { alternativePrice: '90' });
+  assert.equal(cartProblem(priced), undefined);
+  const request = orderRequest(priced, '2091-01-10');
+  assert.ok('alternativeItemName' in request && request.alternativeUnitPriceMinor === 9_000);
 });
 
 void test('a cart filled earlier follows the menu as it is now', () => {
@@ -117,7 +134,16 @@ void test('a cart filled earlier follows the menu as it is now', () => {
 });
 
 void test('something else in the storage counts as an empty cart', () => {
-  for (const stored of [null, '', '{', '{}', '[1]', '[null]', '[{"locationId":1}]']) {
-    assert.deepEqual(parseCart(stored), []);
+  for (const stored of [
+    null,
+    '',
+    '{',
+    '{}',
+    '[1]',
+    '[null]',
+    '[{"locationId":1}]',
+    '{"key":"a","parts":[{}]}',
+  ]) {
+    assert.deepEqual(parseCart(stored).parts, []);
   }
 });

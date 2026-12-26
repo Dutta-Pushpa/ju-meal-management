@@ -59,14 +59,15 @@ LEFT JOIN users s ON s.email = v.email;
 CREATE TEMP TABLE demo_lines ON COMMIT DROP AS
 WITH v AS (SELECT (now() AT TIME ZONE 'Asia/Dhaka')::date AS today),
 recipe(no, email, days, location, status, alternative, dish, quantity, note) AS (VALUES
-  -- Today. The first two teachers order from more than one place.
+  -- Today. The first two teachers order from two places in one order; the
+  -- second one's burgers have been collected, the rest has not.
   (1,  'shorif.uddin@juniv.edu',    0, 'Prantik',    'CONFIRMED', 'Pasta', 'Pizza',         1, 'Less spicy, please'),
   (1,  'shorif.uddin@juniv.edu',    0, 'Prantik',    'CONFIRMED', 'Pasta', 'Cold coffee',   2, 'One without sugar'),
-  (2,  'shorif.uddin@juniv.edu',    0, 'Gerua',      'CONFIRMED', NULL,    'সাদা ভাত',      1, NULL),
-  (2,  'shorif.uddin@juniv.edu',    0, 'Gerua',      'CONFIRMED', NULL,    'রুই মাছ',        1, NULL),
+  (1,  'shorif.uddin@juniv.edu',    0, 'Gerua',      'CONFIRMED', 'Pasta',   'সাদা ভাত',      1, NULL),
+  (1,  'shorif.uddin@juniv.edu',    0, 'Gerua',      'CONFIRMED', 'Pasta',   'রুই মাছ',        1, NULL),
   (3,  'liton.rozario@juniv.edu',   0, 'Dairy Gate', 'CONFIRMED', NULL,    'Mixed chowmin', 1, 'No egg'),
   (3,  'liton.rozario@juniv.edu',   0, 'Dairy Gate', 'CONFIRMED', NULL,    'Thai soup',     1, NULL),
-  (4,  'liton.rozario@juniv.edu',   0, 'Prantik',    'COLLECTED', NULL,    'Mini burger',   2, NULL),
+  (3,  'liton.rozario@juniv.edu',   0, 'Prantik',    'CONFIRMED', NULL,    'Mini burger',   2, NULL),
   (5,  'humayun.kabir@juniv.edu',   0, 'Dairy Gate', 'COLLECTED', NULL,    'Meat box',      1, NULL),
   (6,  'kalam.azad@juniv.edu',      0, 'Gerua',      'COLLECTED', NULL,    'সাদা ভাত',      2, NULL),
   (6,  'kalam.azad@juniv.edu',      0, 'Gerua',      'COLLECTED', NULL,    'গরুর মাংস',      1, 'Extra gravy'),
@@ -129,14 +130,14 @@ WITH numbered AS (
 UPDATE demo_lines d SET order_id = n.id FROM numbered n WHERE n.no = d.no;
 
 INSERT INTO orders
-  (id, teacher_id, food_location_id, order_date, status, total_minor,
+  (id, teacher_id, order_date, status, total_minor,
    alternative_item_name, alternative_unit_price_minor,
    delivery_confirmed_at, delivery_confirmed_by, confirmed_at, created_at, cancelled_at)
-SELECT d.order_id, d.teacher_id, d.location_id, d.order_date, d.status,
+SELECT d.order_id, d.teacher_id, d.order_date, d.status,
        SUM(d.price_minor * d.quantity),
        d.alternative,
-       (SELECT price_minor FROM menu_items
-         WHERE food_location_id = d.location_id AND name = d.alternative),
+       (SELECT min(price_minor) FROM menu_items
+         WHERE food_location_id = ANY(array_agg(d.location_id)) AND name = d.alternative),
        CASE WHEN d.status = 'DELIVERED'
             THEN LEAST(timezone('UTC', d.order_date + time '07:10'), now()) END,
        CASE WHEN d.status = 'DELIVERED' THEN 2 END,
@@ -145,13 +146,15 @@ SELECT d.order_id, d.teacher_id, d.location_id, d.order_date, d.status,
        CASE WHEN d.status = 'CANCELLED'
             THEN LEAST(timezone('UTC', d.order_date + time '06:20'), now()) END
 FROM demo_lines d
-GROUP BY d.order_id, d.teacher_id, d.location_id, d.order_date, d.status, d.alternative;
+GROUP BY d.order_id, d.teacher_id, d.order_date, d.status, d.alternative;
 
 INSERT INTO order_items
-  (order_id, menu_item_id, item_name_snapshot, unit_price_minor_snapshot, quantity,
+  (order_id, menu_item_id, food_location_id, item_name_snapshot, unit_price_minor_snapshot, quantity,
    line_total_minor, notes, status)
-SELECT order_id, menu_item_id, name, price_minor, quantity, price_minor * quantity, note,
-       CASE WHEN status IN ('COLLECTED', 'DELIVERED') THEN status ELSE 'PENDING' END
+SELECT order_id, menu_item_id, location_id, name, price_minor, quantity, price_minor * quantity, note,
+       CASE WHEN status IN ('COLLECTED', 'DELIVERED') THEN status
+            WHEN no = 3 AND name = 'Mini burger' THEN 'COLLECTED'
+            ELSE 'PENDING' END
 FROM demo_lines
 ORDER BY order_id, menu_item_id;
 
@@ -162,7 +165,7 @@ SELECT o.teacher_id, EXTRACT(YEAR FROM o.order_date)::int, EXTRACT(MONTH FROM o.
        CASE e.entry_type WHEN 'refund' THEN o.cancelled_at ELSE o.created_at END
 FROM orders o
 JOIN (VALUES
-  ('debit',  -1, 'Placement debit'),
+  ('debit',  -1, 'Meal order'),
   ('refund',  1, 'Order cancelled by the teacher before the cutoff')
 ) AS e(entry_type, sign, reason) ON e.entry_type = 'debit' OR o.status = 'CANCELLED'
 WHERE o.id IN (SELECT order_id FROM demo_lines);

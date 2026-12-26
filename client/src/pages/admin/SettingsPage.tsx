@@ -12,7 +12,6 @@ interface Policy {
   cancelBy: string;
   debtAllowed: boolean;
   maxDebt: string;
-  maxOrders: string;
 }
 
 function toPolicy(settings: AppSetting[]): Policy {
@@ -22,21 +21,18 @@ function toPolicy(settings: AppSetting[]): Policy {
     cancelBy: String(value('order_cancellation_deadline')),
     debtAllowed: value('negative_balance_allowed') === true,
     maxDebt: minorToTaka(Number(value('max_debt_minor'))),
-    maxOrders: String(value('max_additional_orders')),
   };
 }
 
-/** What the debt settings mean together; each one alone can switch debt off. */
+/** What the two debt settings mean together. */
 function describeDebt(policy: Policy): string {
-  const debt = takaToMinor(policy.maxDebt) ?? 0;
-  const orders = Number(policy.maxOrders);
   if (!policy.debtAllowed) {
     return 'Teachers can order only while they have enough balance.';
   }
-  if (debt === 0 || !(orders > 0)) {
-    return 'Debt is switched on, but a limit is 0, so teachers still cannot go below zero.';
-  }
-  return `A teacher without enough balance can place up to ${orders} more order(s), and may owe at most ${money(debt)}. Adding cash that clears the debt starts the count again.`;
+  const debt = takaToMinor(policy.maxDebt) ?? 0;
+  return `A teacher can place one order that costs more than their balance${
+    debt ? `, down to ${money(-debt)}` : ', of any amount'
+  }. After it they cannot order again until enough money has been added to clear the debt.`;
 }
 
 export function AdminSettings({ token }: { token: string }) {
@@ -66,7 +62,6 @@ export function AdminSettings({ token }: { token: string }) {
             order_cancellation_deadline: form.cancelBy,
             negative_balance_allowed: form.debtAllowed,
             max_debt_minor: maxDebt,
-            max_additional_orders: Number(form.maxOrders),
           },
         },
       });
@@ -128,7 +123,7 @@ export function AdminSettings({ token }: { token: string }) {
               <div className="card-heading">
                 <div>
                   <h2>Ordering without enough balance</h2>
-                  <p>Debt is taken off the next month automatically.</p>
+                  <p>What a teacher owes is taken off the next money added to their account.</p>
                 </div>
               </div>
               <div className="form-stack">
@@ -138,27 +133,15 @@ export function AdminSettings({ token }: { token: string }) {
                     checked={form.debtAllowed}
                     onChange={(e) => setForm({ ...form, debtAllowed: e.target.checked })}
                   />
-                  Let teachers go below zero
+                  Let one order exceed the balance
                 </label>
-                <Field label="Maximum debt (৳)">
+                <Field label="How far below zero it may go (৳)" hint="0 means no limit.">
                   <Input
                     inputMode="decimal"
                     required
                     disabled={!form.debtAllowed}
                     value={form.maxDebt}
                     onChange={(e) => setForm({ ...form, maxDebt: e.target.value })}
-                  />
-                </Field>
-                <Field label="Orders allowed while in debt">
-                  <Input
-                    type="number"
-                    min={0}
-                    max={100}
-                    step={1}
-                    required
-                    disabled={!form.debtAllowed}
-                    value={form.maxOrders}
-                    onChange={(e) => setForm({ ...form, maxOrders: e.target.value })}
                   />
                 </Field>
                 <Alert tone="info">{describeDebt(form)}</Alert>

@@ -208,15 +208,15 @@ describe('menu item administration', () => {
       });
     const itemId = created.body.data.id as number;
     const order = await query<{ id: number }>(
-      `INSERT INTO orders (teacher_id, food_location_id, order_date, total_minor)
-       VALUES ($1, $2, current_date, 1000) RETURNING id`,
-      [teacherId, locationId],
+      `INSERT INTO orders (teacher_id, order_date, total_minor)
+       VALUES ($1, current_date, 1000) RETURNING id`,
+      [teacherId],
     );
     await query(
-      `INSERT INTO order_items (order_id, menu_item_id, item_name_snapshot,
+      `INSERT INTO order_items (order_id, menu_item_id, food_location_id, item_name_snapshot,
        unit_price_minor_snapshot, quantity, line_total_minor)
-       VALUES ($1, $2, 'Snapshot meal', 1000, 1, 1000)`,
-      [order[0]!.id, itemId],
+       VALUES ($1, $2, $3, 'Snapshot meal', 1000, 1, 1000)`,
+      [order[0]!.id, itemId, locationId],
     );
 
     const updated = await request(app)

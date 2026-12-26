@@ -11,7 +11,6 @@ export const SETTING_KEYS = [
   'order_cancellation_deadline',
   'negative_balance_allowed',
   'max_debt_minor',
-  'max_additional_orders',
 ] as const;
 export type SettingKey = (typeof SETTING_KEYS)[number];
 export type SettingValues = Partial<Record<SettingKey, unknown>>;
@@ -20,14 +19,13 @@ export type SettingValues = Partial<Record<SettingKey, unknown>>;
 export const POLICY_DEFAULTS: Record<SettingKey, unknown> = {
   order_placement_deadline: '12:30',
   order_cancellation_deadline: '13:00',
-  negative_balance_allowed: false,
+  // One order may exceed the balance; a maximum of zero puts no limit on it.
+  negative_balance_allowed: true,
   max_debt_minor: 0,
-  max_additional_orders: 0,
 };
 
-/** Upper bounds that catch a slip of the keyboard: 100,000 taka and 100 orders. */
+/** Catches a slip of the keyboard: 100,000 taka. */
 const MAX_DEBT_MINOR = 10_000_000;
-const MAX_ADDITIONAL_ORDERS = 100;
 
 export function isSettingKey(key: unknown): key is SettingKey {
   return SETTING_KEYS.includes(key as SettingKey);
@@ -103,8 +101,5 @@ function validateSetting(key: SettingKey, value: unknown): void {
       return;
     case 'max_debt_minor':
       requireInt(value, key, { min: 0, max: MAX_DEBT_MINOR });
-      return;
-    case 'max_additional_orders':
-      requireInt(value, key, { min: 0, max: MAX_ADDITIONAL_ORDERS });
   }
 }

@@ -281,7 +281,8 @@
                   "pm.test('status is 201', () => pm.response.to.have.status(201));",
                   "const d = pm.response.json().data;",
                   "pm.test('the server works out the total', () => pm.expect([d.status, d.total.amountMinor]).to.eql(['CONFIRMED', 19000]));",
-                  "pm.environment.set('orderId', String(d.id));"
+                  "pm.environment.set('orderId', String(d.id));",
+                  "pm.environment.set('orderItemId', String(d.items[0].id));"
                 ]
               }
             }
@@ -294,7 +295,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\"orderDate\":\"{{orderDate}}\",\"foodLocationId\":{{locationId}},\"idempotencyKey\":\"newman-first-{{runId}}\",\"items\":[{\"menuItemId\":{{menuItemId}},\"quantity\":2}]}"
+              "raw": "{\"orderDate\":\"{{orderDate}}\",\"idempotencyKey\":\"newman-first-{{runId}}\",\"items\":[{\"menuItemId\":{{menuItemId}},\"quantity\":2}]}"
             },
             "url": "{{baseUrl}}/api/orders"
           }
@@ -323,7 +324,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\"orderDate\":\"{{orderDate}}\",\"foodLocationId\":{{locationId}},\"idempotencyKey\":\"newman-second-{{runId}}\",\"items\":[{\"menuItemId\":{{menuItemId}},\"quantity\":1}]}"
+              "raw": "{\"orderDate\":\"{{orderDate}}\",\"idempotencyKey\":\"newman-second-{{runId}}\",\"items\":[{\"menuItemId\":{{menuItemId}},\"quantity\":1}]}"
             },
             "url": "{{baseUrl}}/api/orders"
           }
@@ -414,7 +415,7 @@
           }
         },
         {
-          "name": "Deliver it at its real cost, 180.00",
+          "name": "Deliver it at its real cost, 170.00",
           "event": [
             {
               "listen": "test",
@@ -432,9 +433,36 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\"status\":\"DELIVERED\",\"actualCostMinor\":18000}"
+              "raw": "{\"status\":\"DELIVERED\",\"items\":[{\"id\":{{orderItemId}},\"actualCostMinor\":17000}]}"
             },
             "url": "{{baseUrl}}/api/staff/orders/{{orderId}}/status"
+          }
+        },
+        {
+          "name": "Correct the price afterwards, 180.00",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('the order costs 180.00', () => pm.expect(pm.response.json().data.total.amountMinor).to.eql(18000));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{staffToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"reason\":\"Price went up\",\"items\":[{\"id\":{{orderItemId}},\"actualCostMinor\":18000}]}"
+            },
+            "url": "{{baseUrl}}/api/staff/orders/{{orderId}}/cost"
           }
         },
         {

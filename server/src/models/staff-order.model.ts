@@ -1,5 +1,5 @@
 import type { Queryable } from '../db/pool.js';
-import type { OrderItemRow } from './order.model.js';
+import { ORDER_ITEM_COLUMNS, type OrderItemRow } from './order.model.js';
 
 export interface StaffOrderFilters {
   from: string;
@@ -15,8 +15,6 @@ export interface StaffOrderRow {
   id: number;
   teacher_id: number;
   teacher_name: string;
-  food_location_id: number;
-  location_name: string;
   order_date: string;
   status: 'CONFIRMED' | 'COLLECTED' | 'DELIVERED' | 'CANCELLED';
   total_minor: number;
@@ -27,6 +25,12 @@ export interface StaffOrderRow {
   delivered_by_name: string | null;
   /** Price of the dishes as ordered, before any change of the cost. */
   ordered_minor: number;
+}
+
+/** What one dish of an order, the whole line, really cost. */
+export interface ItemCost {
+  itemId: number;
+  costMinor: number;
 }
 
 export type StaffOrderItemRow = OrderItemRow & { order_id: number; notes: string | null };
@@ -54,28 +58,30 @@ export async function setOrderStatus(
   await db.query(`UPDATE orders SET status = $2 WHERE id = $1`, [orderId, status]);
 }
 
-/** Records the delivery outcome: the actual cost of what was really delivered
- * (and the alternative item, when one was supplied) plus who confirmed it.
- * The order's billed total is updated to the actual cost. */
+/** Record who handed the order over, and what was served instead of a dish, if anything. */
 export async function setOrderDelivered(
   db: Queryable,
   orderId: number,
-  input: {
-    actualCostMinor: number;
-    alternativeItemName?: string | undefined;
-    actorId: number;
-  },
+  input: { alternativeItemName?: string | undefined; actorId: number },
 ): Promise<void> {
   await db.query(
     `UPDATE orders
-        SET total_minor = $2,
-            actual_cost_minor = $2,
-            alternative_item_name = COALESCE($3, alternative_item_name),
+        SET actual_cost_minor = total_minor,
+            alternative_item_name = COALESCE($2, alternative_item_name),
             delivery_confirmed_at = now(),
-            delivery_confirmed_by = $4
+            delivery_confirmed_by = $3
       WHERE id = $1`,
-    [orderId, input.actualCostMinor, input.alternativeItemName ?? null, input.actorId],
+    [orderId, input.alternativeItemName ?? null, input.actorId],
   );
+}
+
+/** Whether every dish of an order has been collected. */
+export async function isFullyCollected(db: Queryable, orderId: number): Promise<boolean> {
+  const { rows } = await db.query(
+    `SELECT 1 FROM order_items WHERE order_id = $1 AND status = 'PENDING' LIMIT 1`,
+    [orderId],
+  );
+  return rows.length === 0;
 }
 
 export async function lockOrderItemStatus(db: Queryable, itemId: number) {
@@ -110,15 +116,18 @@ export async function advanceOrderItems(
   db: Queryable,
   orderId: number,
   status: 'COLLECTED' | 'DELIVERED',
+  /** Only the dishes from this location. */
+  locationId?: number,
 ): Promise<Array<{ id: number; old_status: string }>> {
   const behind = status === 'COLLECTED' ? ['PENDING'] : ['PENDING', 'COLLECTED'];
   const { rows } = await db.query<{ id: number; old_status: string }>(
     `UPDATE order_items i SET status = $2
        FROM (SELECT id, status FROM order_items
-              WHERE order_id = $1 AND status = ANY($3::text[]) FOR UPDATE) old
+              WHERE order_id = $1 AND status = ANY($3::text[])
+                AND ($4::bigint IS NULL OR food_location_id = $4) FOR UPDATE) old
       WHERE i.id = old.id
       RETURNING i.id, old.status AS old_status`,
-    [orderId, status, behind],
+    [orderId, status, behind, locationId ?? null],
   );
   return rows;
 }
@@ -151,7 +160,8 @@ export async function insertStatusEvent(
 
 const ORDER_FILTERS = `
       WHERE o.order_date BETWEEN $1::date AND $2::date
-        AND ($3::bigint IS NULL OR o.food_location_id = $3)
+        AND ($3::bigint IS NULL OR EXISTS (
+              SELECT 1 FROM order_items i WHERE i.order_id = o.id AND i.food_location_id = $3))
         AND ($4::text IS NOT NULL OR o.status <> 'CANCELLED')
         AND ($4::text IS NULL OR o.status = $4)
         AND ($5::bigint IS NULL OR o.teacher_id = $5)
@@ -168,13 +178,21 @@ function filterValues(filters: StaffOrderFilters): unknown[] {
   ];
 }
 
-/** How many orders match, and what they cost together, whatever page is shown. */
+/**
+ * How many orders match, and what they cost together, whatever page is shown.
+ * For one location only the dishes from there are added up.
+ */
 export async function totalStaffOrders(
   db: Queryable,
   filters: StaffOrderFilters,
 ): Promise<{ count: number; total_minor: number }> {
   const { rows } = await db.query<{ count: number; total_minor: number }>(
-    `SELECT count(*)::int AS count, COALESCE(sum(o.total_minor), 0)::bigint AS total_minor
+    `SELECT count(*)::int AS count, COALESCE(sum(
+              CASE WHEN $3::bigint IS NULL THEN o.total_minor
+                   ELSE (SELECT sum(COALESCE(i.actual_cost_minor, i.line_total_minor))
+                           FROM order_items i
+                          WHERE i.order_id = o.id AND i.food_location_id = $3)
+              END), 0)::bigint AS total_minor
        FROM orders o JOIN users u ON u.id = o.teacher_id ${ORDER_FILTERS}`,
     filterValues(filters),
   );
@@ -189,7 +207,6 @@ export async function listStaffOrders(
 ): Promise<StaffOrderRow[]> {
   const { rows } = await db.query<StaffOrderRow>(
     `SELECT o.id, o.teacher_id, u.full_name AS teacher_name,
-            o.food_location_id, l.name AS location_name,
             to_char(o.order_date, 'YYYY-MM-DD') AS order_date,
             o.status, o.total_minor, o.confirmed_at,
             o.alternative_item_name, o.alternative_unit_price_minor,
@@ -198,26 +215,27 @@ export async function listStaffOrders(
                      o.total_minor)::bigint AS ordered_minor
        FROM orders o
        JOIN users u ON u.id = o.teacher_id
-       JOIN food_locations l ON l.id = o.food_location_id
        LEFT JOIN users deliverer ON deliverer.id = o.delivery_confirmed_by
        ${ORDER_FILTERS}
-      ORDER BY o.order_date DESC, l.name, u.full_name, o.created_at, o.id
+      ORDER BY o.order_date DESC, u.full_name, o.created_at, o.id
       LIMIT $7 OFFSET $8`,
     [...filterValues(filters), pageSize, offset],
   );
   return rows;
 }
 
-/** Orders of one day and location that nobody has collected yet. */
+/** Orders of one day with dishes that are still to be collected at a location. */
 export async function listUncollectedOrderIds(
   db: Queryable,
   date: string,
   locationId: number,
 ): Promise<number[]> {
   const { rows } = await db.query<{ id: number }>(
-    `SELECT id FROM orders
-      WHERE order_date = $1::date AND food_location_id = $2 AND status = 'CONFIRMED'
-      ORDER BY id`,
+    `SELECT o.id FROM orders o
+      WHERE o.order_date = $1::date AND o.status = 'CONFIRMED'
+        AND EXISTS (SELECT 1 FROM order_items i
+                     WHERE i.order_id = o.id AND i.food_location_id = $2 AND i.status = 'PENDING')
+      ORDER BY o.id`,
     [date, locationId],
   );
   return rows.map((row) => row.id);
@@ -229,15 +247,23 @@ export async function findStaffOrderItems(
 ): Promise<StaffOrderItemRow[]> {
   if (orderIds.length === 0) return [];
   const { rows } = await db.query<StaffOrderItemRow>(
-    `SELECT order_id, id, menu_item_id, item_name_snapshot, unit_price_minor_snapshot,
-            quantity, line_total_minor, notes
-       FROM order_items WHERE order_id = ANY($1::bigint[]) ORDER BY order_id, id`,
+    `SELECT i.order_id, i.notes, ${ORDER_ITEM_COLUMNS}
+       FROM order_items i JOIN food_locations l ON l.id = i.food_location_id
+      WHERE i.order_id = ANY($1::bigint[]) ORDER BY i.order_id, i.id`,
     [orderIds],
   );
   return rows;
 }
 
-/** Record what a delivered order really cost. */
+/** Record what one dish of an order really cost. */
+export async function setItemCost(db: Queryable, itemId: number, costMinor: number): Promise<void> {
+  await db.query(`UPDATE order_items SET actual_cost_minor = $2 WHERE id = $1`, [
+    itemId,
+    costMinor,
+  ]);
+}
+
+/** Record what the dishes of an order cost together. */
 export async function setOrderCost(
   db: Queryable,
   orderId: number,

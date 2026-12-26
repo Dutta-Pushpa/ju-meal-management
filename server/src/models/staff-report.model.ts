@@ -17,14 +17,16 @@ export interface TeacherBudgetReportRow {
   available_minor: number;
 }
 
+/** By location and overall. An order from two locations counts at both, but once overall. */
 export async function getDailyTotals(db: Queryable, date: string): Promise<DailyLocationTotal[]> {
   const { rows } = await db.query<DailyLocationTotal>(
     `SELECT l.id AS location_id, l.name AS location_name,
-            count(o.id)::int AS order_count,
-            COALESCE(sum(o.total_minor), 0)::bigint AS total_minor,
+            count(DISTINCT o.id)::int AS order_count,
+            COALESCE(sum(COALESCE(i.actual_cost_minor, i.line_total_minor)), 0)::bigint AS total_minor,
             grouping(l.id)::int AS is_total
        FROM orders o
-       JOIN food_locations l ON l.id = o.food_location_id
+       JOIN order_items i ON i.order_id = o.id
+       JOIN food_locations l ON l.id = i.food_location_id
       WHERE o.order_date = $1::date AND o.status <> 'CANCELLED'
       GROUP BY GROUPING SETS ((l.id, l.name), ())
       ORDER BY is_total, l.name NULLS LAST, l.id NULLS LAST`,
