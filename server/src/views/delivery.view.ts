@@ -1,10 +1,15 @@
 import type { DeliveryDayRow, RoutineDayRow } from '../models/delivery.model.js';
 
-/** Names only: teachers see this too, so no addresses. */
+/** Name and phone number, to call about a meal. Teachers see this too, so no email address. */
 function presentStaff(row: RoutineDayRow | DeliveryDayRow) {
   return row.staff_id === null
     ? null
-    : { id: row.staff_id, fullName: row.staff_name!, isActive: row.staff_active! };
+    : {
+        id: row.staff_id,
+        fullName: row.staff_name!,
+        phone: row.staff_phone,
+        isActive: row.staff_active!,
+      };
 }
 
 export function presentRoutineDay(row: RoutineDayRow) {

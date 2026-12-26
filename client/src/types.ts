@@ -7,6 +7,7 @@ export interface User {
   email: string;
   role: Role;
   designation?: string | null;
+  phone: string | null;
   isActive: boolean;
   createdAt: string;
   /** Set by an administrator who chose the password; the user must pick their own. */
@@ -126,6 +127,8 @@ export interface GroupedOrders {
 export interface RoutineStaff {
   id: number;
   fullName: string;
+  /** Shown to everybody, so a teacher can call about a meal. */
+  phone: string | null;
   isActive: boolean;
 }
 export interface RoutineDay {

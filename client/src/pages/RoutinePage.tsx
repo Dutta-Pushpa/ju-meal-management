@@ -17,6 +17,9 @@ import {
   TableWrap,
 } from '../ui';
 
+const staffLabel = (person: { fullName: string; phone: string | null }) =>
+  `${person.fullName}, ${person.phone ?? 'no phone number'}`;
+
 /** Which staff member delivers on which day. Everybody sees it; admins set it. */
 export function RoutinePage({ token, user }: { token: string; user: User }) {
   const canEdit = user.role === 'ADMIN';
@@ -66,11 +69,11 @@ export function RoutinePage({ token, user }: { token: string; user: User }) {
       <>
         <option value="">Nobody</option>
         {current && !staff.some((person) => person.id === current.id) && (
-          <option value={current.id}>{current.fullName} (inactive)</option>
+          <option value={current.id}>{staffLabel(current)} (inactive)</option>
         )}
         {staff.map((person) => (
           <option key={person.id} value={person.id}>
-            {person.fullName}
+            {staffLabel(person)}
           </option>
         ))}
       </>
@@ -83,8 +86,8 @@ export function RoutinePage({ token, user }: { token: string; user: User }) {
         title="Delivery routine"
         description={
           canEdit
-            ? 'Set who delivers on each day of the week. For leave or a swap, change a single day.'
-            : 'Who delivers the meals on which day.'
+            ? 'Set who delivers on each day of the week. For leave or a swap, change a single day. Phone numbers are set under Users & access.'
+            : 'Who delivers the meals on which day, and the number to call.'
         }
       />
       {error && <Alert>{error}</Alert>}

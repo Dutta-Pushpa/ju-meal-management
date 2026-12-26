@@ -19,9 +19,9 @@ import {
   requireString,
   ValidationError,
 } from '../utils/validation.js';
-import { requireEmail } from '../services/auth.service.js';
+import { readPhone, requireEmail } from '../services/auth.service.js';
 
-const EDITABLE_FIELDS = ['isActive', 'fullName', 'email', 'designation'];
+const EDITABLE_FIELDS = ['isActive', 'fullName', 'email', 'designation', 'phone'];
 
 export function patchUser(db: Database) {
   return async (req: Request, res: Response): Promise<void> => {
@@ -29,7 +29,7 @@ export function patchUser(db: Database) {
     const body = requireObject(req.body ?? {}, 'body');
     const fields = Object.keys(body);
     if (fields.length === 0 || fields.some((key) => !EDITABLE_FIELDS.includes(key))) {
-      throw badRequest('Only isActive, fullName, email and designation may be changed.');
+      throw badRequest('Only isActive, fullName, email, designation and phone may be changed.');
     }
 
     const designation = body['designation'];
@@ -51,6 +51,7 @@ export function patchUser(db: Database) {
                 : requireString(designation, 'designation', { maxLength: 200 }),
           }
         : {}),
+      ...(hasField(body, 'phone') ? { phone: readPhone(body['phone']) } : {}),
     });
     res.status(200).json({ data: presentUserRow(updated) });
   };

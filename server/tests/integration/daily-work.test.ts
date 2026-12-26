@@ -87,6 +87,16 @@ describe('the delivery routine', () => {
     }
   });
 
+  it('shows everybody whom to call, but no email address', async () => {
+    await api.call(admin, 'patch', `/staff/users/${staff.id}`, { phone: '01712-345678' });
+    await api.call(admin, 'put', '/delivery/routine', { week: week(staff.id) });
+    const read = await api.call(teacher, 'get', '/delivery/routine');
+    const person = { fullName: 'Karim', phone: '01712-345678' };
+    expect(read.body.data.week[0].staff).toMatchObject(person);
+    expect(read.body.data.days[0].staff).toMatchObject(person);
+    expect(JSON.stringify(read.body)).not.toContain('@daily.test');
+  });
+
   it('puts somebody else on one date and goes back to the routine', async () => {
     const date = dhakaDate(3);
     const changed = await api.call(admin, 'put', `/delivery/days/${date}`, {

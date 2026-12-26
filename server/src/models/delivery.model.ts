@@ -13,6 +13,7 @@ export interface DeliveryDayRow {
   weekday: number;
   staff_id: number | null;
   staff_name: string | null;
+  staff_phone: string | null;
   /** False when the person on the rota can no longer sign in. */
   staff_active: boolean | null;
   is_override: boolean;
@@ -28,7 +29,8 @@ export async function listDeliveryDays(
   const { rows } = await db.query<DeliveryDayRow>(
     `SELECT to_char(day, 'YYYY-MM-DD') AS delivery_date,
             EXTRACT(DOW FROM day)::int AS weekday,
-            staff.id AS staff_id, staff.full_name AS staff_name, staff.is_active AS staff_active,
+            staff.id AS staff_id, staff.full_name AS staff_name, staff.phone AS staff_phone,
+            staff.is_active AS staff_active,
             (o.delivery_date IS NOT NULL) AS is_override, o.note
        FROM generate_series($1::date, $2::date, INTERVAL '1 day') AS day
        LEFT JOIN delivery_day_overrides o ON o.delivery_date = day::date
@@ -49,6 +51,7 @@ export interface RoutineDayRow {
   weekday: number;
   staff_id: number | null;
   staff_name: string | null;
+  staff_phone: string | null;
   staff_active: boolean | null;
 }
 
@@ -56,7 +59,7 @@ export interface RoutineDayRow {
 export async function listRoutine(db: Queryable, onDate: string): Promise<RoutineDayRow[]> {
   const { rows } = await db.query<RoutineDayRow>(
     `SELECT d.weekday, staff.id AS staff_id, staff.full_name AS staff_name,
-            staff.is_active AS staff_active
+            staff.phone AS staff_phone, staff.is_active AS staff_active
        FROM generate_series(0, 6) AS d(weekday)
        LEFT JOIN LATERAL (
          SELECT r.staff_id FROM delivery_routine r

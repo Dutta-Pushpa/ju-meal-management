@@ -16,6 +16,7 @@ export interface UserView {
   email: string;
   role: Role;
   designation?: string | null;
+  phone: string | null;
   permissions: Permission[];
   isActive: boolean;
   /** The user has to choose a password of their own before doing anything else. */
@@ -36,6 +37,7 @@ export function presentUser(user: AuthUser): UserView {
     email: user.email,
     role: user.role,
     designation: user.designation ?? null,
+    phone: user.phone,
     permissions: user.permissions,
     isActive: user.isActive,
     mustChangePassword: user.mustChangePassword,

@@ -493,6 +493,7 @@ export function Nothing() {
 }
 
 /** Who delivers on a day. A gap is only marked for the people who can fill it. */
+/** Somebody on the delivery routine, with the number to call. */
 export function StaffName({
   staff,
   markGap = false,
@@ -507,6 +508,13 @@ export function StaffName({
     <>
       <strong>{staff.fullName}</strong>
       {!staff.isActive && <span className="amount-negative"> (inactive account)</span>}
+      {staff.phone ? (
+        <a className="phone" href={`tel:${staff.phone.replace(/[ -]/g, '')}`}>
+          {staff.phone}
+        </a>
+      ) : (
+        markGap && <span className="phone muted">No phone number</span>
+      )}
     </>
   );
 }

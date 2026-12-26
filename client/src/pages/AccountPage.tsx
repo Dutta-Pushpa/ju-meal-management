@@ -40,6 +40,8 @@ export function AccountPage({
             <dd>{ROLE_NAMES[user.role]}</dd>
             <dt>Designation</dt>
             <dd>{user.designation || '—'}</dd>
+            <dt>Phone</dt>
+            <dd>{user.phone || '—'}</dd>
             <dt>Member since</dt>
             <dd>{new Date(user.createdAt).toLocaleDateString('en-GB')}</dd>
           </dl>

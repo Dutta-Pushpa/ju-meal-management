@@ -17,6 +17,7 @@ export interface UserRow {
   password_hash: string;
   role: Role;
   designation?: string | null;
+  phone: string | null;
   permissions: Permission[];
   is_active: boolean;
   token_version: number;
@@ -28,7 +29,7 @@ export interface UserRow {
 
 /** Columns that are always returned. The password hash is added only where needed. */
 const USER_COLUMNS = `
-  id, full_name, email, password_hash, role, designation, permissions, is_active,
+  id, full_name, email, password_hash, role, designation, phone, permissions, is_active,
   token_version, must_change_password, created_at, updated_at
 `;
 
@@ -38,14 +39,15 @@ export interface CreateUserInput {
   passwordHash: string;
   role: Role;
   designation?: string | null;
+  phone?: string | null;
   permissions: Permission[];
   mustChangePassword?: boolean;
 }
 
 export async function insertUser(db: Queryable, input: CreateUserInput): Promise<UserRow> {
   const { rows } = await db.query<UserRow>(
-    `INSERT INTO users (full_name, email, password_hash, role, designation, permissions, must_change_password)
-     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)
+    `INSERT INTO users (full_name, email, password_hash, role, designation, permissions, must_change_password, phone)
+     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8)
      RETURNING ${USER_COLUMNS}`,
     [
       input.fullName,
@@ -55,6 +57,7 @@ export async function insertUser(db: Queryable, input: CreateUserInput): Promise
       input.designation ?? null,
       JSON.stringify(input.permissions),
       input.mustChangePassword ?? false,
+      input.phone ?? null,
     ],
   );
 
@@ -107,14 +110,20 @@ export async function lockActiveAdmins(db: Queryable): Promise<number[]> {
 export async function updateManagedUser(
   db: Queryable,
   userId: number,
-  input: { isActive: boolean; fullName: string; email: string; designation: string | null },
+  input: {
+    isActive: boolean;
+    fullName: string;
+    email: string;
+    designation: string | null;
+    phone: string | null;
+  },
 ): Promise<UserRow> {
   const { rows } = await db.query<UserRow>(
     `UPDATE users
-        SET is_active = $2, full_name = $3, email = $4, designation = $5
+        SET is_active = $2, full_name = $3, email = $4, designation = $5, phone = $6
       WHERE id = $1
       RETURNING ${USER_COLUMNS}`,
-    [userId, input.isActive, input.fullName, input.email, input.designation],
+    [userId, input.isActive, input.fullName, input.email, input.designation, input.phone],
   );
   return rows[0]!;
 }
@@ -250,7 +259,7 @@ export type ManagedUserRow = Omit<UserRow, 'password_hash' | 'token_version' | '
 
 export async function listManagedUsers(db: Queryable): Promise<ManagedUserRow[]> {
   const { rows } = await db.query<ManagedUserRow>(
-    `SELECT id, full_name, email, role, designation, permissions, is_active,
+    `SELECT id, full_name, email, role, designation, phone, permissions, is_active,
             must_change_password, created_at
        FROM users
       ORDER BY CASE role WHEN 'ADMIN' THEN 0 WHEN 'STAFF' THEN 1 ELSE 2 END,

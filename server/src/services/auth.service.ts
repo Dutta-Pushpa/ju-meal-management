@@ -28,6 +28,7 @@ export interface AuthUser {
   email: string;
   role: Role;
   designation?: string | null;
+  phone: string | null;
   permissions: Permission[];
   isActive: boolean;
   mustChangePassword: boolean;
@@ -40,6 +41,7 @@ export interface RegisterInput {
   password: string;
   role: 'TEACHER' | 'STAFF' | 'ADMIN';
   designation?: string | null;
+  phone?: string | null;
   adminKey?: string | null;
 }
 
@@ -73,6 +75,7 @@ export function toAuthUser(row: users.ManagedUserRow): AuthUser {
     fullName: row.full_name,
     email: row.email,
     designation: row.designation ?? null,
+    phone: row.phone,
     // A TEACHER never carries permissions, whatever the row says. The
     // permission list is only meaningful for staff and admin accounts.
     permissions: row.role === 'TEACHER' ? [] : (row.permissions ?? []),
@@ -97,6 +100,22 @@ export function requireEmail(value: unknown): string {
     ]);
   }
   return email;
+}
+
+/** Read an optional contact number. Empty means none; the digits are kept as typed. */
+export function readPhone(value: unknown): string | null {
+  if (value === undefined || value === null || value === '') return null;
+  const phone = requireString(value, 'phone', { maxLength: 20 });
+  if (!/^\+?[0-9][0-9 -]{5,18}[0-9]$/.test(phone)) {
+    throw new ValidationError([
+      {
+        field: 'phone',
+        issue: 'invalid_format',
+        message: 'phone must be a phone number, for example 01712-345678',
+      },
+    ]);
+  }
+  return phone;
 }
 
 /**
@@ -136,6 +155,7 @@ export async function registerUser(
       passwordHash,
       role: input.role,
       designation: input.designation ?? null,
+      phone: input.phone ?? null,
       permissions,
       // Somebody else knows this password, so it is only good for signing in once.
       mustChangePassword: actor !== undefined,

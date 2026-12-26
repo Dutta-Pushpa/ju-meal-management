@@ -64,7 +64,7 @@ export function AdminUsers({ token, sessionUser }: { token: string; sessionUser:
       (users ?? []).filter(
         (user) =>
           (!role || user.role === role) &&
-          `${user.fullName} ${user.email} ${user.designation ?? ''}`
+          `${user.fullName} ${user.email} ${user.designation ?? ''} ${user.phone ?? ''}`
             .toLowerCase()
             .includes(search.trim().toLowerCase()),
       ),
@@ -139,7 +139,7 @@ export function AdminUsers({ token, sessionUser }: { token: string; sessionUser:
           />
           <SearchInput
             label="Search accounts"
-            placeholder="Name or email"
+            placeholder="Name, email or phone"
             value={search}
             onChange={setSearch}
           />
@@ -177,6 +177,12 @@ export function AdminUsers({ token, sessionUser }: { token: string; sessionUser:
                             </>
                           )}
                           {user.email}
+                          {user.phone && (
+                            <>
+                              <br />
+                              {user.phone}
+                            </>
+                          )}
                         </>
                       }
                     />
@@ -344,12 +350,19 @@ function CreateForm({
   error,
   onCancel,
   onSave,
-}: FormProps<{ fullName: string; email: string; password: string; role: Role }> & {
+}: FormProps<{
+  fullName: string;
+  email: string;
+  phone: string | null;
+  password: string;
+  role: Role;
+}> & {
   users: User[];
 }) {
   const [form, setForm] = useState({
     fullName: '',
     email: '',
+    phone: '',
     password: '',
     role: 'TEACHER' as Role,
   });
@@ -358,7 +371,12 @@ function CreateForm({
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    void onSave({ ...form, fullName: form.fullName.trim(), email: form.email.trim() });
+    void onSave({
+      ...form,
+      fullName: form.fullName.trim(),
+      email: form.email.trim(),
+      phone: form.phone.trim() || null,
+    });
   }
 
   return (
@@ -407,6 +425,11 @@ function CreateForm({
           {taken.isActive ? '' : ', inactive'}). One address cannot have two accounts.
         </Alert>
       )}
+      <PhoneField
+        role={form.role}
+        value={form.phone}
+        onChange={(phone) => setForm({ ...form, phone })}
+      />
       <Field
         label="Temporary password"
         hint="At least 12 characters. They must choose their own when they first sign in."
@@ -437,11 +460,17 @@ function EditForm({
   error,
   onCancel,
   onSave,
-}: FormProps<{ fullName: string; email: string; designation: string | null }> & { user: User }) {
+}: FormProps<{
+  fullName: string;
+  email: string;
+  designation: string | null;
+  phone: string | null;
+}> & { user: User }) {
   const [form, setForm] = useState({
     fullName: user.fullName,
     email: user.email,
     designation: user.designation ?? '',
+    phone: user.phone ?? '',
   });
 
   function submit(e: FormEvent) {
@@ -450,6 +479,7 @@ function EditForm({
       fullName: form.fullName.trim(),
       email: form.email.trim(),
       designation: form.designation.trim() || null,
+      phone: form.phone.trim() || null,
     });
   }
 
@@ -480,11 +510,43 @@ function EditForm({
           onChange={(e) => setForm({ ...form, email: e.target.value })}
         />
       </Field>
+      <PhoneField
+        role={user.role}
+        value={form.phone}
+        onChange={(phone) => setForm({ ...form, phone })}
+      />
       <p className="field-hint">
         The role cannot be changed. For another role, create a second account with its own address.
       </p>
       <DialogButtons error={error} busy={busy} label="Save changes" onCancel={onCancel} />
     </form>
+  );
+}
+
+function PhoneField({
+  role,
+  value,
+  onChange,
+}: {
+  role: Role;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <Field
+      label="Phone number (optional)"
+      hint={role === 'STAFF' ? 'Everybody signed in sees it on the delivery routine.' : undefined}
+    >
+      <Input
+        type="tel"
+        maxLength={20}
+        pattern="\+?[0-9][0-9 \-]{5,18}[0-9]"
+        title="A phone number, for example 01712-345678"
+        placeholder="e.g. 01712-345678"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    </Field>
   );
 }
 

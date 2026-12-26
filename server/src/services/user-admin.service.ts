@@ -36,6 +36,7 @@ export interface UpdateUserInput {
   fullName?: string;
   email?: string;
   designation?: string | null;
+  phone?: string | null;
 }
 
 export async function updateUser(db: Database, input: UpdateUserInput) {
@@ -64,6 +65,7 @@ export async function updateUser(db: Database, input: UpdateUserInput) {
         email: email ?? current.email,
         designation:
           input.designation === undefined ? (current.designation ?? null) : input.designation,
+        phone: input.phone === undefined ? current.phone : input.phone,
       };
       const updated = await users.updateManagedUser(tx, current.id, next);
 
@@ -92,6 +94,7 @@ function auditedFields(user: users.UserRow) {
     email: user.email,
     role: user.role,
     designation: user.designation ?? null,
+    phone: user.phone,
     isActive: user.is_active,
   };
 }

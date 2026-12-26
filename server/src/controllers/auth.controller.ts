@@ -5,6 +5,7 @@ import {
   changePassword as changePasswordService,
   login as loginService,
   logout as logoutService,
+  readPhone,
   registerUser,
   requireEmail,
   type AuthDeps,
@@ -65,6 +66,7 @@ export function register(deps: AuthControllerDeps) {
       designationInput === undefined || designationInput === null
         ? null
         : requireString(designationInput, 'designation', { maxLength: 200 });
+    const phone = readPhone(readBody(req, 'phone'));
     const adminKeyInput = readBody(req, 'adminKey');
     const adminKey = typeof adminKeyInput === 'string' ? adminKeyInput : null;
 
@@ -76,7 +78,7 @@ export function register(deps: AuthControllerDeps) {
 
     const user = await registerUser(
       deps,
-      { fullName, email, password, role, designation, adminKey },
+      { fullName, email, password, role, designation, phone, adminKey },
       actor,
     );
 

@@ -111,6 +111,39 @@ describe('editing an account', () => {
     expect(me.body.data.createdAt).toBe(response.body.data.createdAt);
   });
 
+  it('stores, shows, clears and checks a phone number', async () => {
+    const change = (phone: unknown) =>
+      api.call(admin, 'patch', `/staff/users/${staff.id}`, { phone });
+
+    const saved = await change(' 01712-345678 ');
+    expect(saved.status).toBe(200);
+    expect(saved.body.data.phone).toBe('01712-345678');
+    expect((await api.call(staff, 'get', '/auth/me')).body.data.phone).toBe('01712-345678');
+
+    // Another change leaves the number alone.
+    const renamed = await api.call(admin, 'patch', `/staff/users/${staff.id}`, {
+      designation: 'Meal assistant',
+    });
+    expect(renamed.body.data.phone).toBe('01712-345678');
+
+    for (const wrong of ['call me', '12', 1712345678, '+', '01712-345678-01712-345678']) {
+      expect((await change(wrong)).status).toBe(400);
+    }
+    expect((await change('')).body.data.phone).toBeNull();
+  });
+
+  it('takes a phone number when the account is created', async () => {
+    const created = await register(admin, {
+      email: 'phone@acc.test',
+      role: 'STAFF',
+      phone: '+8801712345678',
+    });
+    expect(created.status).toBe(201);
+    expect(created.body.data.phone).toBe('+8801712345678');
+    const refused = await register(admin, { email: 'phone2@acc.test', phone: 'none' });
+    expect(refused.status).toBe(400);
+  });
+
   it('ends every session at once on deactivation, and they stay ended afterwards', async () => {
     const person = await api.createAccount('leaver@acc.test', 'STAFF');
     await api.call(admin, 'patch', `/staff/users/${person.id}`, { isActive: false });
