@@ -207,11 +207,11 @@ before any real deployment.
 The original requirements document is preserved in the repository history. These
 decisions differ from it, each deliberately.
 
-| Original                      | Decision                                   | Reason                                                   |
-| ----------------------------- | ------------------------------------------ | -------------------------------------------------------- |
-| Prisma ORM                    | Hand-written SQL with `node-postgres`      | Explicit requirement; full control of locking            |
-| HTTP-only cookie sessions     | JWT in the JSON body                       | Required by the Postman/Newman workflow                  |
-| Two roles: `TEACHER`, `STAFF` | Three: `TEACHER`, `STAFF`, `ADMIN`         | Separates budget and menu administration from collection |
-| One order per day             | Multiple orders per day, one location each | Real need for breakfast and lunch                        |
-| Hard delete                   | Soft deactivation only                     | Historical financial records are never deleted           |
-| MVC                           | MVC plus a service layer                   | Keeps business rules testable and independent of HTTP    |
+| Original                      | Decision                               | Reason                                                   |
+| ----------------------------- | -------------------------------------- | -------------------------------------------------------- |
+| Prisma ORM                    | Hand-written SQL with `node-postgres`  | Explicit requirement; full control of locking            |
+| HTTP-only cookie sessions     | JWT in the JSON body                   | Required by the Postman/Newman workflow                  |
+| Two roles: `TEACHER`, `STAFF` | Three: `TEACHER`, `STAFF`, `ADMIN`     | Separates budget and menu administration from collection |
+| One order per day             | Multiple orders per day, any locations | Real need for breakfast and lunch                        |
+| Hard delete                   | Soft deactivation only                 | Historical financial records are never deleted           |
+| MVC                           | MVC plus a service layer               | Keeps business rules testable and independent of HTTP    |

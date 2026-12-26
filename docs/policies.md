@@ -22,23 +22,26 @@ These decisions are settled. Code and interface both enforce them.
 ### P2 — Orders per day
 
 - A teacher may place **multiple orders per day**.
-- Each order contains items from **exactly one food location**. An order that
-  spans two restaurants is rejected.
-- The teacher's cart may hold dishes from **several locations**. Confirming it
-  places one order per location. If one is refused, the others stand and the
-  refused dishes stay in the cart.
-- This keeps each order attributable to a single vendor, which is what makes the
-  collection sheet and the vendor handover unambiguous.
+- One order may contain dishes from **several food locations**. The cart shows
+  them by location and becomes one order, charged once. If one dish cannot be
+  had, the whole order is refused and stays in the cart.
+- Every dish keeps its own location. Staff collect location by location: the
+  order appears at each of its locations with the dishes from there, and can be
+  delivered once all of them have been collected.
 
 ### P3 — Cancellation, delivery and refund
 
 - A teacher may **cancel their own order** until the cancellation deadline.
   After it, only staff or an administrator may, with a reason.
 - Cancelling **refunds the full amount** in the month the order belongs to.
-- Only orders that have not been collected can be cancelled.
-- An order goes `CONFIRMED → COLLECTED → DELIVERED`. Staff enter the real cost on
-  delivery, and can correct it afterwards with a reason. The difference is taken
-  from, or returned to, the teacher's balance.
+- An order can be cancelled only while none of its dishes has been collected.
+- An order goes `CONFIRMED → COLLECTED → DELIVERED`.
+- The menu price is charged when the order is placed. If a dish really costs more
+  or less, staff **correct the price of that dish**: once it is collected, on
+  delivery, or at any time after delivery. A reason is required, except on
+  delivery. The cost of a dish that was not available is set to `0`.
+- Only the difference is taken from, or returned to, the teacher's balance. The
+  food has been bought, so this may take the balance below zero.
 - A cancelled order is retained for reporting. It is never deleted.
 
 ### P4 — Budget
@@ -50,8 +53,13 @@ These decisions are settled. Code and interface both enforce them.
 - **What is left at the end of a month is credited to the next one. What was
   overspent is taken off the next one.** Both happen by themselves.
 - A month that is over cannot be changed. Corrections go in the current month.
-- An administrator decides whether a balance may go below zero, by how much, and
-  for how many orders. `0` means none. One teacher can be allowed more.
+- **One order may exceed the balance.** The balance is then below zero, and no
+  further order is accepted until it is back at zero or more: by cash, by a
+  correction, or by the next month's allocation. What is owed comes off the new
+  money by itself. After that, one order may exceed the balance again.
+- An administrator can switch this off or limit how far below zero that order may
+  go (`0` means no limit). One teacher can be allowed to owe a certain amount in
+  any number of orders.
 - The budget **ledger is the source of truth**. Balances are computed from it, and
   every allocation, cash payment, debit, refund and correction is a row in it.
 

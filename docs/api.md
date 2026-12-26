@@ -102,8 +102,7 @@ never included.
 | `BUDGET_PERIOD_ALREADY_EXISTS` | 409    | The period name is already used or its dates overlap another period   |
 | `ORDERING_CLOSED`              | 422    | The cutoff for this date has passed                                   |
 | `ITEM_UNAVAILABLE`             | 422    | A requested item is inactive or unavailable                           |
-| `MIXED_LOCATIONS`              | 422    | An order contained items from more than one location                  |
-| `BUDGET_INSUFFICIENT`          | 422    | Order total exceeds the available balance                             |
+| `BUDGET_INSUFFICIENT`          | 422    | The order costs more than the teacher may spend now                   |
 | `BALANCE_WOULD_BE_NEGATIVE`    | 422    | A correction would push the balance below zero and was not confirmed  |
 | `INVALID_STATUS_TRANSITION`    | 422    | The requested status change is not allowed from the current status    |
 | `CUTOFF_PASSED`                | 422    | Modification attempted after the cutoff                               |
@@ -257,10 +256,15 @@ must supply `teacherId` to view a teacher's budget.
     "spent": { "amountMinor": 45000, "amountFormatted": "৳450.00" },
     "refunded": { "amountMinor": 5000, "amountFormatted": "৳50.00" },
     "available": { "amountMinor": 45000, "amountFormatted": "৳450.00" },
-    "debtAllowance": { "amountMinor": 0, "amountFormatted": "৳0.00" }
+    "debtAllowance": { "amountMinor": 0, "amountFormatted": "৳0.00" },
+    "orderLimit": null
   }
 }
 ```
+
+`orderLimit` is the most the next order may cost, or `null` when there is no
+limit. It is `0` while the balance is below zero, unless the teacher has a debt
+allowance.
 
 `available = carryForward + allocated + cashAdded + adjusted − spent + refunded`. The
 carry-forward is computed from earlier months' ledger activity (positive
@@ -404,22 +408,23 @@ Request:
 ```json
 {
   "orderDate": "2026-10-16",
-  "foodLocationId": 1,
   "idempotencyKey": "a1b2c3d4-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
-  "items": [{ "menuItemId": 10, "quantity": 2, "notes": "less spicy" }]
+  "items": [
+    { "menuItemId": 10, "quantity": 2, "notes": "less spicy" },
+    { "menuItemId": 57, "quantity": 1 }
+  ]
 }
 ```
 
 `idempotencyKey` is client-generated and stable across retries of the same
-checkout attempt. `orderDate` must be a valid business date within a calendar
-month that has a budget allocation for the teacher (the debit is booked against
-that month's budget). `items` must contain 1–50 lines; quantities are limited
-to 100 per line. The supplied `foodLocationId` must match every active,
-available item.
+checkout attempt. `orderDate` must be a valid business date; the debit is booked
+to its month. `items` must contain 1–50 lines; quantities are limited to 100 per
+line. The dishes may come from any number of active locations and become one
+order with one debit. If one of them is unavailable, nothing is ordered.
 
-A cart with dishes from several locations is sent as one request per location,
-each with its own `idempotencyKey`. The requests are independent: if one is
-refused, the orders already placed stand.
+An order may cost more than the balance while the balance is not below zero.
+After it, orders are refused with `BUDGET_INSUFFICIENT` until the debt is
+covered. See policy P4.
 
 Optionally the teacher may declare a fallback dish:
 `alternativeItemName` (string) and `alternativeUnitPriceMinor` (positive
@@ -434,7 +439,7 @@ placement and settled against the actual delivered cost later.
   "data": {
     "id": 501,
     "orderDate": "2026-10-16",
-    "foodLocation": { "id": 1, "name": "Bot Tola" },
+    "foodLocations": [{ "id": 1, "name": "Bot Tola" }],
     "status": "CONFIRMED",
     "total": { "amountMinor": 30000, "amountFormatted": "৳300.00" },
     "items": [
@@ -444,7 +449,10 @@ placement and settled against the actual delivered cost later.
         "name": "Chicken Meal",
         "quantity": 2,
         "unitPrice": { "amountMinor": 15000, "amountFormatted": "৳150.00" },
-        "lineTotal": { "amountMinor": 30000, "amountFormatted": "৳300.00" }
+        "lineTotal": { "amountMinor": 30000, "amountFormatted": "৳300.00" },
+        "cost": { "amountMinor": 30000, "amountFormatted": "৳300.00" },
+        "status": "PENDING",
+        "foodLocation": { "id": 1, "name": "Bot Tola" }
       }
     ],
     "confirmedAt": "2026-10-16T06:30:00.000Z"
@@ -453,7 +461,9 @@ placement and settled against the actual delivered cost later.
 ```
 
 The total is calculated by the server from current database prices. A
-client-supplied total is ignored.
+client-supplied total is ignored. `lineTotal` is the menu price; `cost` is what is
+charged, which differs once staff have recorded another price. `total` is always
+the sum of the costs.
 
 Failure modes:
 
@@ -462,8 +472,7 @@ Failure modes:
 | After the 12:00 PM Asia/Dhaka cutoff  | `ORDERING_CLOSED`     | 422                                                                  |
 | An item is inactive or unavailable    | `ITEM_UNAVAILABLE`    | 422                                                                  |
 | Quantity is not a positive integer    | `VALIDATION_ERROR`    | 400                                                                  |
-| Items span more than one location     | `MIXED_LOCATIONS`     | 422                                                                  |
-| Total exceeds the available balance   | `BUDGET_INSUFFICIENT` | 422                                                                  |
+| Total exceeds what may be spent now   | `BUDGET_INSUFFICIENT` | 422                                                                  |
 | `BALANCE_WOULD_BE_NEGATIVE`           | 422                   | A correction would push the balance below zero and was not confirmed |
 | An order with this key already exists | none                  | 200, returns the original order                                      |
 
@@ -507,7 +516,8 @@ immediately.
 
 A teacher attempting to cancel after the cutoff receives
 `422 CUTOFF_PASSED`. A staff cancellation is recorded in `audit_logs` with the
-actor, timestamp, and required reason. Only confirmed orders can be cancelled;
+actor, timestamp, and required reason. Only confirmed orders of which nothing has
+been collected can be cancelled;
 repeated cancellation attempts receive `422 INVALID_STATUS_TRANSITION`.
 
 ## Staff operations
@@ -527,7 +537,7 @@ when neither is given. Filters: `search` (teacher name), `locationId`, `status`,
     {
       "id": 501,
       "teacher": { "id": 42, "fullName": "A. Teacher" },
-      "foodLocation": { "id": 1, "name": "Bot Tola" },
+      "foodLocations": [{ "id": 1, "name": "Bot Tola" }],
       "orderDate": "2026-10-16",
       "status": "DELIVERED",
       "total": { "amountMinor": 32000, "amountFormatted": "৳320.00" },
@@ -536,10 +546,14 @@ when neither is given. Filters: `search` (teacher name), `locationId`, `status`,
       "alternativeUnitPrice": null,
       "items": [
         {
+          "id": 9001,
           "name": "Chicken Meal",
           "quantity": 2,
           "unitPrice": { "amountMinor": 15000, "amountFormatted": "৳150.00" },
           "lineTotal": { "amountMinor": 30000, "amountFormatted": "৳300.00" },
+          "cost": { "amountMinor": 32000, "amountFormatted": "৳320.00" },
+          "status": "DELIVERED",
+          "foodLocation": { "id": 1, "name": "Bot Tola" },
           "notes": null
         }
       ],
@@ -559,7 +573,7 @@ when neither is given. Filters: `search` (teacher name), `locationId`, `status`,
 
 `total` is what the teacher is charged now, `orderedTotal` what the order cost
 when it was placed. `meta.totalAmount` covers every matching order, not just the
-page.
+page; with `locationId` it adds up only the dishes from that location.
 
 ### `GET /api/staff/orders/grouped?date=YYYY-MM-DD`
 
@@ -567,22 +581,32 @@ Non-cancelled orders of a day grouped by food location: the daily operations
 page and the collection list. Each location carries `teacherCount`, `total`,
 `progress` (`toCollect`, `toDeliver`, `delivered` order counts), `itemSummary`
 (`name`, `quantity`, and `toCollect`, the part not collected yet) and its
-`orders`, in the shape above plus `teacherName`. The day has `date`,
-`orderCount` and `dailyTotal`.
+`orders`, in the shape above plus `teacherName`, `stage` and `costHere`.
+
+An order with dishes from two locations is listed at both. `items` always holds
+the whole order; `stage`, `costHere` and the figures of the location are only
+about the dishes from there. The day has `date`, `orderCount`, `progress` and
+`dailyTotal`, in which every order counts once.
 
 ### `POST /api/staff/orders/collect`
 
-Body: `{ "date": "2026-10-16", "locationId": 1 }`. Marks every waiting order of
-one location as collected. Returns `{ "collected": 5, "skipped": 0 }`; skipped
+Body: `{ "date": "2026-10-16", "locationId": 1 }`. Marks every dish that is
+waiting at one location as collected. An order moves to `COLLECTED` with its last
+dish. Returns `{ "collected": 5, "skipped": 0 }`; skipped
 orders were changed by somebody else in the meantime.
 
 ### `PATCH /api/staff/orders/:id/cost`
 
-Body: `{ "actualCostMinor": 27500, "reason": "price of chicken went up" }`.
+Body: `{ "items": [{ "id": 9001, "actualCostMinor": 27500 }], "reason": "price of chicken went up" }`.
 
-Corrects what a **delivered** order cost. The difference is taken from, or given
-back to, the teacher's balance in the month of the order, with the reason in the
-ledger and an audit entry. Other statuses return `422 INVALID_STATUS_TRANSITION`.
+Corrects what dishes really cost. `actualCostMinor` is for the whole line, not one
+portion, and may be `0`. Dishes left out keep their cost. Possible once a dish has
+been collected, and also after delivery; before that, or for a cancelled order,
+the answer is `422 INVALID_STATUS_TRANSITION`.
+
+The server adds up the new total. The difference is taken from, or given back to,
+the teacher's balance in the month of the order, with the dishes and the reason in
+the ledger and an audit entry. The balance may go below zero.
 
 ### `PATCH /api/staff/orders/:id/status`
 
@@ -596,22 +620,23 @@ Allowed transitions: `CONFIRMED → COLLECTED → DELIVERED`. Cancelling through
 this endpoint requires a non-empty `note` and creates the refund. Any other
 combination returns `422 INVALID_STATUS_TRANSITION`.
 
-When delivering, the staff member may reconcile the billed cost:
+`COLLECTED` may carry a `locationId` to collect only the dishes from there. The
+returned `status` stays `CONFIRMED` until every dish has been collected.
+
+When delivering, the staff member may settle the real cost of dishes:
 
 ```json
 {
   "status": "DELIVERED",
-  "actualCostMinor": 27500,
+  "items": [{ "id": 9001, "actualCostMinor": 27500 }],
   "alternativeItemName": "Beef Tehari",
   "note": "chicken unavailable"
 }
 ```
 
-Both fields are optional. The estimated total was already debited when the
-order was placed; the difference between `actualCostMinor` and the estimate is
-debited (costlier) or refunded (cheaper) against the order's budget month, the
-order's billed total is updated, and `alternativeItemName` records what was
-actually served. Omitting both delivers the order at the estimated cost.
+Both fields are optional. `items` works as in `/cost`, with `note` as the reason.
+`alternativeItemName` records what was served instead. Omitting both delivers the
+order at the cost recorded so far.
 
 The order's items move to the same status, except those already further ahead.
 Each transition appends an `order_status_events` row for the order and for every
@@ -855,8 +880,8 @@ Body: `{ "decision": "approved" | "rejected", "note": "optional text" }`.
 Only pending requests can be decided; deciding again returns `400`. Approving a
 `budget_increase` request writes a positive `topup` ledger entry for the
 teacher's current Dhaka month; approving a `debt_allowance` request raises
-that teacher's personal `debt_allowance_minor`, which the order-placement
-debt check adds on top of the global `max_debt_minor` policy. Both decisions
+that teacher's personal `debt_allowance_minor`, which may be owed in any number of
+orders and comes on top of `max_debt_minor`. Both decisions
 are recorded in the audit trail.
 
 ### `GET /api/staff/menu-items`
@@ -938,13 +963,12 @@ takes the settings to change together, and saves all of them or none:
 
 `PATCH /api/staff/settings/:key` with `{ "value": ... }` changes a single one.
 
-| Key                           | Value                                                                                              |
-| ----------------------------- | -------------------------------------------------------------------------------------------------- |
-| `order_placement_deadline`    | `"HH:mm"`. Orders for today are accepted before this time                                          |
-| `order_cancellation_deadline` | `"HH:mm"`, not earlier than the order deadline                                                     |
-| `negative_balance_allowed`    | `true` or `false`. Whether a teacher may order without enough balance                              |
-| `max_debt_minor`              | Whole number, `0` for no debt. How far below zero a balance may go                                 |
-| `max_additional_orders`       | Whole number, `0` for none. Orders allowed while in debt; clearing the debt starts the count again |
+| Key                           | Value                                                                              |
+| ----------------------------- | ---------------------------------------------------------------------------------- |
+| `order_placement_deadline`    | `"HH:mm"`. Orders for today are accepted before this time                          |
+| `order_cancellation_deadline` | `"HH:mm"`, not earlier than the order deadline                                     |
+| `negative_balance_allowed`    | `true` or `false`. Whether one order may exceed the balance                        |
+| `max_debt_minor`              | Whole number, `0` for no limit. How far below zero that order may take the balance |
 
 Each change is written to the audit log in the same transaction. Times are Dhaka
 times.

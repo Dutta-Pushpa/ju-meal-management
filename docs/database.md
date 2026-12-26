@@ -30,7 +30,7 @@ erDiagram
     budget_periods ||--o{ budget_ledger : "booked in"
     budget_ledger }o--o| orders : references
     food_locations ||--o{ menu_items : offers
-    food_locations ||--o{ orders : "ordered from"
+    food_locations ||--o{ order_items : "bought at"
     orders ||--|{ order_items : contains
     orders ||--o{ order_status_events : logs
     order_items ||--o{ order_status_events : logs
@@ -102,7 +102,6 @@ erDiagram
     orders {
         bigserial id PK
         bigint teacher_id FK
-        bigint food_location_id FK
         date order_date
         text status
         bigint total_minor
@@ -115,6 +114,7 @@ erDiagram
     order_items {
         bigserial id PK
         bigint order_id FK
+        bigint food_location_id FK
         bigint menu_item_id FK "nullable"
         text item_name_snapshot
         bigint unit_price_minor_snapshot
@@ -286,8 +286,8 @@ approved or rejected by an administrator.
 
 Approving a `budget_increase` writes a positive `topup` ledger entry for
 the teacher's current Dhaka month. Approving a `debt_allowance` increments the
-teacher's `debt_allowance_minor`, which the order-placement debt check adds on
-top of the global `max_debt_minor` policy.
+teacher's `debt_allowance_minor`, which may be owed in any number of orders and
+comes on top of the global `max_debt_minor` policy.
 
 ### `orders`
 
@@ -295,14 +295,13 @@ top of the global `max_debt_minor` policy.
 | ------------------------------------------------- | ------------- | ------------------------------------------------------------------------------- |
 | `id`                                              | `bigserial`   | Primary key                                                                     |
 | `teacher_id`                                      | `bigint`      | Foreign key to `users`                                                          |
-| `food_location_id`                                | `bigint`      | Foreign key. One location per order, per policy P2                              |
 | `order_date`                                      | `date`        | The `Asia/Dhaka` business date                                                  |
 | `status`                                          | `text`        | `CONFIRMED`, `COLLECTED`, `DELIVERED`, `CANCELLED`                              |
-| `total_minor`                                     | `bigint`      | Server-calculated; updated to the actual cost when a delivery is reconciled     |
+| `total_minor`                                     | `bigint`      | What is charged: the sum of the real or menu cost of the items                  |
 | `idempotency_key`                                 | `text`        | Nullable                                                                        |
 | `alternative_item_name`                           | `text`        | Nullable. The fallback dish the teacher declared, or what staff actually served |
 | `alternative_unit_price_minor`                    | `bigint`      | Nullable. Declared unit price of the alternative dish                           |
-| `actual_cost_minor`                               | `bigint`      | Nullable. Actual delivered cost, set when delivery is reconciled                |
+| `actual_cost_minor`                               | `bigint`      | Nullable. Same as `total_minor` once delivered or corrected                     |
 | `delivery_confirmed_at` / `delivery_confirmed_by` |               | Nullable. Set when the order is marked delivered                                |
 | `confirmed_at`                                    | `timestamptz` |                                                                                 |
 | `cancelled_at`                                    | `timestamptz` | Nullable                                                                        |
@@ -322,10 +321,12 @@ order_date)` for teacher history.
 | `id`                        | `bigserial`   | Primary key                                                    |
 | `order_id`                  | `bigint`      | Foreign key, `ON DELETE CASCADE`                               |
 | `menu_item_id`              | `bigint`      | Nullable foreign key. Retained even if the item is deactivated |
+| `food_location_id`          | `bigint`      | Foreign key. Where the dish is bought; may differ per item     |
 | `item_name_snapshot`        | `text`        | Name at the time of ordering                                   |
 | `unit_price_minor_snapshot` | `bigint`      | Price at the time of ordering                                  |
 | `quantity`                  | `integer`     | `CHECK (quantity > 0)`                                         |
 | `line_total_minor`          | `bigint`      | `unit_price_minor_snapshot * quantity`                         |
+| `actual_cost_minor`         | `bigint`      | Nullable. What the line really cost, if that differed          |
 | `status`                    | `text`        | Item-level collection state                                    |
 | `notes`                     | `text`        |                                                                |
 | `created_at`                | `timestamptz` |                                                                |
@@ -384,7 +385,7 @@ Configuration an administrator may change without a deployment.
 | `updated_at`  | `timestamptz` |                                 |
 
 Keys: `order_placement_deadline`, `order_cancellation_deadline`,
-`negative_balance_allowed`, `max_debt_minor` and `max_additional_orders`. See the
+`negative_balance_allowed` and `max_debt_minor`. See the
 settings section of [api.md](api.md) for what they do.
 
 ## What the database enforces, and what it cannot
@@ -396,14 +397,13 @@ case-insensitive unique email, idempotent orders, positive prices and quantities
 `line_total_minor` equal to unit price times quantity, and `cancelled_at` present
 exactly when an order is cancelled.
 
-Two rules are **not** enforceable this way and are stated here so nobody assumes
+One rule is **not** enforceable this way and is stated here so nobody assumes
 otherwise:
 
-- **`orders.total_minor` equals the sum of its line items.** A `CHECK`
+- **`orders.total_minor` equals the sum of its items,** each counted
+  at `actual_cost_minor`, or `line_total_minor` while that is null. A `CHECK`
   constraint cannot span rows. The order service computes both inside one
   transaction, and the seed test asserts the invariant across all seeded data.
-- **One food location per order.** Only the service layer can see every line item
-  at once, so it validates this before writing.
 
 ## Truncating and `app_settings`
 
@@ -448,8 +448,8 @@ matching positive ledger refund, and appends a status event.
 There is no ORM, so `db/migrate.ts` implements migrations directly.
 
 - Migrations are numbered SQL files in `db/migrations/`, applied in filename
-  order: `0001_single_schema.sql`, `0003_delivery_routine_and_topups.sql`, then
-  `0004_user_phone.sql`.
+  order: `0001_single_schema.sql`, `0003_delivery_routine_and_topups.sql`,
+  `0004_user_phone.sql`, then `0005_mixed_orders_and_overdraft.sql`.
   There is no `0002` here: a shared database records one from a branch that was
   never merged, and `0003` brings both kinds of database to the same schema.
 - Each file runs inside a transaction and is recorded in `schema_migrations`
