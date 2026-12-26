@@ -20,10 +20,14 @@ import { resolveConnectionString } from './migrate.js';
  * on demand also lets the cost factor follow BCRYPT_COST.
  *
  * Usage:
- *   npm run db:seed
+ *   npm run db:seed     replace everything with demo data
+ *   npm run db:menus    only add the vendor menu cards; nothing is deleted
  */
 
 const SEEDS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'seeds');
+
+/** The one file that only adds rows, so it may run on a database in use. */
+const MENUS_FILE = '002_vendor_menus.sql';
 
 /** The documented development credentials. Never reuse these in production. */
 const DEMO_PASSWORDS = {
@@ -102,7 +106,7 @@ function substitute(sql: string, values: Record<string, string>): string {
   return result;
 }
 
-async function seed(): Promise<void> {
+async function seed(menusOnly: boolean): Promise<void> {
   const result = loadConfig();
 
   if (!result.ok) {
@@ -124,7 +128,7 @@ async function seed(): Promise<void> {
 
   // Seeding writes demo data into whatever database the connection string
   // points at. A guard is cheap insurance against wiping the wrong one.
-  if (config.NODE_ENV === 'production') {
+  if (config.NODE_ENV === 'production' && !menusOnly) {
     console.error(
       'Refusing to seed with NODE_ENV=production. ' +
         'The seed replaces every row in the demo tables.',
@@ -141,8 +145,10 @@ async function seed(): Promise<void> {
     }
   })();
 
-  const files = (await readdir(SEEDS_DIR)).filter((f) => f.endsWith('.sql')).sort();
-  const hashes = await hashAll();
+  const files = menusOnly
+    ? [MENUS_FILE]
+    : (await readdir(SEEDS_DIR)).filter((f) => f.endsWith('.sql')).sort();
+  const hashes = menusOnly ? {} : await hashAll();
 
   const client = new Client({
     connectionString,
@@ -175,6 +181,11 @@ async function seed(): Promise<void> {
       }
     }
 
+    if (menusOnly) {
+      console.log('\nMenu cards are in place. Nothing was deleted or repriced.');
+      return;
+    }
+
     console.log('\nSeed complete. All data is fictional demonstration data.');
     console.log('\nDemo accounts:');
     console.log(`  ADMIN    admin@juniv.edu    ${DEMO_PASSWORDS.admin}`);
@@ -190,4 +201,4 @@ async function seed(): Promise<void> {
   }
 }
 
-await seed();
+await seed(process.argv.includes('--menus-only'));

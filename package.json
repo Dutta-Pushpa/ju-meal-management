@@ -20,6 +20,7 @@
     "db:migrate": "tsx db/migrate.ts",
     "db:migrate:status": "tsx db/migrate.ts status",
     "db:seed": "tsx db/seed.ts",
+    "db:menus": "tsx db/seed.ts --menus-only",
     "test": "npm run test --workspace server",
     "test:client": "npm run test --workspace client",
     "test:watch": "npm run test:watch --workspace server",

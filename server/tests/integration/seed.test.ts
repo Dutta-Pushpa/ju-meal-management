@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import bcrypt from 'bcrypt';
@@ -13,16 +13,12 @@ import { closePool, count, getPool, query } from '../helpers/database.js';
  * worse than no demo data at all.
  */
 
-const SEED_FILE = path.join(
-  path.dirname(fileURLToPath(import.meta.url)),
-  '../../../db/seeds/001_demo_data.sql',
-);
+const SEEDS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../../db/seeds');
 
-/** Run the seed file against the test database, generating fresh hashes. */
+/** Run every seed file, in order, against the test database, generating fresh hashes. */
 async function runSeed(): Promise<void> {
   getPool();
 
-  const sql = await readFile(SEED_FILE, 'utf8');
   const cost = 4; // lowest valid cost, to keep the test fast
   const [admin, staff, teacher] = await Promise.all([
     bcrypt.hash('AdminPass123!', cost),
@@ -31,12 +27,15 @@ async function runSeed(): Promise<void> {
   ]);
 
   const literal = (value: string): string => `'${value.replaceAll("'", "''")}'`;
-  const substituted = sql
-    .replace(/:admin_password_hash\b/g, literal(admin))
-    .replace(/:staff_password_hash\b/g, literal(staff))
-    .replace(/:teacher_password_hash\b/g, literal(teacher));
-
-  await query(substituted);
+  for (const file of (await readdir(SEEDS_DIR)).filter((f) => f.endsWith('.sql')).sort()) {
+    const sql = await readFile(path.join(SEEDS_DIR, file), 'utf8');
+    await query(
+      sql
+        .replace(/:admin_password_hash\b/g, literal(admin))
+        .replace(/:staff_password_hash\b/g, literal(staff))
+        .replace(/:teacher_password_hash\b/g, literal(teacher)),
+    );
+  }
 }
 
 beforeAll(async () => {
@@ -75,6 +74,54 @@ describe('seed data', () => {
       { name: 'নূরজাহান', item_count: '18' },
       { name: 'জ্যাক্স কিচেন', item_count: '18' },
     ]);
+  });
+
+  it('gives Prantik and Dairy Gate the fast-food card and Gerua rice and curry', async () => {
+    const rows = await query<{ name: string; items: string[] }>(`
+      SELECT l.name, array_agg(m.name ORDER BY m.name) AS items
+      FROM food_locations l JOIN menu_items m ON m.food_location_id = l.id
+      WHERE l.name IN ('Prantik', 'Dairy Gate', 'Gerua') AND l.is_active
+      GROUP BY l.name ORDER BY l.name
+    `);
+    const menus = new Map(rows.map((row) => [row.name, row.items]));
+    const fastFood = [
+      'Burger',
+      'Cold coffee',
+      'Corn soup',
+      'Meat box',
+      'Mini burger',
+      'Mixed chowmin',
+      'Nachos',
+      'Pasta',
+      'Pizza',
+      'Sandwich',
+      'Sub sandwich',
+      'Thai soup',
+    ];
+    expect([...(menus.get('Prantik') ?? [])].sort()).toEqual(fastFood);
+    expect([...(menus.get('Dairy Gate') ?? [])].sort()).toEqual(fastFood);
+    expect(menus.get('Gerua')).toHaveLength(15);
+  });
+
+  it('adds menu cards without touching what is already there', async () => {
+    const menus = await readFile(path.join(SEEDS_DIR, '002_vendor_menus.sql'), 'utf8');
+    await query(`UPDATE menu_items SET price_minor = 123 WHERE name = 'Pizza'`);
+    const [items, orders] = [await count('menu_items'), await count('orders')];
+    await query(menus);
+    expect(await count('menu_items')).toBe(items);
+    expect(await count('orders')).toBe(orders);
+    const pizza = await query(
+      `SELECT 1 FROM menu_items WHERE name = 'Pizza' AND price_minor = 123`,
+    );
+    expect(pizza).toHaveLength(2);
+  });
+
+  it('gives everybody on the delivery routine a phone number', async () => {
+    const rows = await query<{ phone: string | null }>(
+      `SELECT DISTINCT u.id, u.phone FROM delivery_routine r JOIN users u ON u.id = r.staff_id`,
+    );
+    expect(rows.length).toBeGreaterThan(2);
+    for (const row of rows) expect(row.phone).toBeTruthy();
   });
 
   it('leaves no plaintext password anywhere in the database', async () => {

@@ -85,7 +85,7 @@ export function AdminLocations({ token, user }: { token: string; user: User }) {
       return;
     }
     // Enforce allowed location names (English only). Optional Bangla name can be provided separately.
-    const ALLOWED_LOCATIONS = ['Bottola', 'Chattor', 'Cafetaria', 'Dairy Farm', 'Gerua', 'Prantik'];
+    const ALLOWED_LOCATIONS = ['Bottola', 'Chattor', 'Cafeteria', 'Dairy Gate', 'Gerua', 'Prantik'];
     const matchesAllowed = ALLOWED_LOCATIONS.some(
       (allowed) => allowed.toLowerCase() === name.toLowerCase(),
     );

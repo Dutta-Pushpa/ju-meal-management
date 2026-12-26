@@ -715,20 +715,21 @@ VALUES
 -- Canonical campus vendors.
 --
 -- The live panel standardised on six English-named vendors: Bottola,
--- Cafeteria, Chattor, Dairy Farm, Gerua and Prantik. Location names are
+-- Cafeteria, Chattor, Dairy Gate, Gerua and Prantik. Location names are
 -- English only (Bangla goes into name_bn, which is optional). This block adds
--- the four vendors that are not part of the original demo set — menus follow
--- the same generated-catalogue scheme, "(location id - 1) * 18 + item number,
--- price + (location id - 1) * 25 minor units" — and deactivates every vendor outside
--- the canonical list.
+-- the four vendors that are not part of the original demo set and deactivates
+-- every vendor outside the canonical list. Bottola gets the generated catalogue,
+-- "(location id - 1) * 18 + item number, price + (location id - 1) * 25 minor
+-- units". Prantik, Dairy Gate and Gerua have menu cards of their own, which
+-- 002_vendor_menus.sql adds.
 -- ---------------------------------------------------------------------------
 INSERT INTO food_locations (id, name, name_bn, description, is_active) VALUES
   (9,  'Bottola',    'বোত্তলা',      'বটতলা',          true),
-  (10, 'Dairy Farm', 'ডেইরি ফার্ম',   NULL,             true),
+  (10, 'Dairy Gate', 'ডেইরি গেট',    NULL,             true),
   (11, 'Gerua',      'গেরুয়া',       NULL,             true),
   (12, 'Prantik',    'প্রান্তিক',     NULL,             true);
 
--- Menus for the four new vendors, derived from the base catalogue (location 1
+-- The menu for Bottola, derived from the base catalogue (location 1
 -- carries the un-offset base prices).
 INSERT INTO menu_items
   (id, food_location_id, name, description, category, price_minor, is_available)
@@ -746,13 +747,13 @@ CROSS JOIN (
   FROM menu_items
   WHERE food_location_id = 1
 ) src
-WHERE l.id IN (9, 10, 11, 12)
+WHERE l.id = 9
 ORDER BY l.id, src.n;
 
 -- Only the six canonical vendors stay active.
 UPDATE food_locations
 SET is_active = false
-WHERE name NOT IN ('Bottola', 'Cafeteria', 'Chattor', 'Dairy Farm', 'Gerua', 'Prantik');
+WHERE name NOT IN ('Bottola', 'Cafeteria', 'Chattor', 'Dairy Gate', 'Gerua', 'Prantik');
 
 -- ---------------------------------------------------------------------------
 -- Synchronize serial/bigserial sequences after explicit demo IDs.
