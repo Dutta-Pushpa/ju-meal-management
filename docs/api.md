@@ -135,7 +135,8 @@ Request:
   "fullName": "A. Teacher",
   "email": "teacher@juniv.edu",
   "password": "Str0ngPassw0rd!",
-  "role": "TEACHER"
+  "role": "TEACHER",
+  "phone": "01712-345678"
 }
 ```
 
@@ -148,6 +149,7 @@ Request:
     "fullName": "A. Teacher",
     "email": "teacher@juniv.edu",
     "role": "TEACHER",
+    "phone": "01712-345678",
     "permissions": [],
     "isActive": true,
     "createdAt": "2026-10-16T06:30:00.000Z"
@@ -162,7 +164,8 @@ case-insensitively. `password` must be at least 12 characters and at most 72 UTF
 truncates anything longer, so the byte limit is enforced rather than silently
 accepted. `role` must be
 one of the three defined roles. `designation` is optional text of at most 200
-characters, such as `"Associate Professor"`.
+characters, such as `"Associate Professor"`. `phone` is optional: 7 to 20 digits,
+spaces and dashes, with an optional leading `+`.
 
 `409 EMAIL_ALREADY_EXISTS` if the email is taken.
 
@@ -413,6 +416,10 @@ month that has a budget allocation for the teacher (the debit is booked against
 that month's budget). `items` must contain 1–50 lines; quantities are limited
 to 100 per line. The supplied `foodLocationId` must match every active,
 available item.
+
+A cart with dishes from several locations is sent as one request per location,
+each with its own `idempotencyKey`. The requests are independent: if one is
+refused, the orders already placed stand.
 
 Optionally the teacher may declare a fallback dish:
 `alternativeItemName` (string) and `alternativeUnitPriceMinor` (positive
@@ -679,11 +686,17 @@ passed. Weekdays are numbered from `0` (Sunday).
 ### `GET /api/delivery/routine?from=2026-10-16&to=2026-10-29`
 
 **Auth:** any signed-in user. Default: today and the next 13 days; at most 62.
+`phone` is the number to call about a meal, or `null`. Email addresses are left out.
 
 ```json
 {
   "data": {
-    "week": [{ "weekday": 0, "staff": { "id": 2, "fullName": "Demo Staff", "isActive": true } }],
+    "week": [
+      {
+        "weekday": 0,
+        "staff": { "id": 2, "fullName": "Demo Staff", "phone": "01700-000001", "isActive": true }
+      }
+    ],
     "days": [
       {
         "date": "2026-10-16",
@@ -897,7 +910,8 @@ hashes and token versions are never included.
 
 ### `PATCH /api/staff/users/:id`
 
-Accepts any of `isActive`, `fullName`, `email` and `designation`. A role cannot
+Accepts any of `isActive`, `fullName`, `email`, `designation` and `phone` (`null`
+or empty removes the last two). A role cannot
 be changed: create a second account with its own email address instead. An email
 address in use, by any role, returns `409 EMAIL_ALREADY_EXISTS`. Deactivating an
 account or changing its email address ends its sessions. Administrators cannot

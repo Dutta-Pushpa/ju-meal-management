@@ -43,6 +43,7 @@ erDiagram
         text password_hash
         text role
         text designation "nullable"
+        text phone "nullable"
         text permissions "legacy, always empty"
         bigint debt_allowance_minor "extra personal debt headroom"
         boolean is_active
@@ -148,6 +149,7 @@ Every teacher, staff member, and administrator.
 | `password_hash`             | `text`        | bcrypt hash, always with the `$2b$` prefix. Plaintext is never stored or logged                                                     |
 | `role`                      | `text`        | `TEACHER`, `STAFF`, or `ADMIN`, enforced by a `CHECK` constraint                                                                    |
 | `designation`               | `text`        | Academic or staff designation (e.g. Professor, Lecturer). Nullable                                                                  |
+| `phone`                     | `text`        | Contact number, format-checked. For staff it is shown on the delivery routine to everybody signed in. Nullable                      |
 | `permissions`               | `jsonb`       | Legacy column, always `[]`. Access is purely role-based; kept only so old data retains meaning                                      |
 | `debt_allowance_minor`      | `bigint`      | Extra debt headroom granted on top of the global `max_debt_minor` policy, typically via an approved budget request. Defaults to `0` |
 | `is_active`                 | `boolean`     | A deactivated user cannot log in and their tokens stop working                                                                      |
@@ -446,7 +448,8 @@ matching positive ledger refund, and appends a status event.
 There is no ORM, so `db/migrate.ts` implements migrations directly.
 
 - Migrations are numbered SQL files in `db/migrations/`, applied in filename
-  order: `0001_single_schema.sql`, then `0003_delivery_routine_and_topups.sql`.
+  order: `0001_single_schema.sql`, `0003_delivery_routine_and_topups.sql`, then
+  `0004_user_phone.sql`.
   There is no `0002` here: a shared database records one from a branch that was
   never merged, and `0003` brings both kinds of database to the same schema.
 - Each file runs inside a transaction and is recorded in `schema_migrations`
@@ -464,8 +467,18 @@ migration instead.
 
 ## Seed data
 
-`db/seeds/001_demo_data.sql` loads fictional demonstration data and is safe to run repeatedly:
-it truncates the demo tables first, so the seed always produces the same result.
+`npm run db:seed` runs every file in `db/seeds/` in order. **It deletes everything
+in the database first**, so it always produces the same result; never run it on a
+database with real records.
+
+- `001_demo_data.sql` clears the tables, then loads accounts, locations and history.
+- `002_vendor_menus.sql` adds the menu cards of Prantik, Dairy Gate, Gerua and Bottola.
+- `003_demo_activity.sql` adds a delivery team with phone numbers, today's orders in
+  every status, cash payments and budget requests.
+
+`npm run db:menus` runs `002_vendor_menus.sql` alone. It only adds missing dishes and
+locations, and renames "Dairy Farm" to "Dairy Gate", so it is safe on a database in
+use. It keeps prices an administrator has changed.
 
 It creates food locations and menus, fictional accounts, a delivery routine, and
 six months of orders with matching ledger entries, so every page has something to

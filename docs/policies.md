@@ -24,6 +24,9 @@ These decisions are settled. Code and interface both enforce them.
 - A teacher may place **multiple orders per day**.
 - Each order contains items from **exactly one food location**. An order that
   spans two restaurants is rejected.
+- The teacher's cart may hold dishes from **several locations**. Confirming it
+  places one order per location. If one is refused, the others stand and the
+  refused dishes stay in the cart.
 - This keeps each order attributable to a single vendor, which is what makes the
   collection sheet and the vendor handover unambiguous.
 
@@ -102,7 +105,8 @@ account. Two people may share a name; the administrator is warned.
 ### P9 — Delivery routine
 
 - An administrator decides which staff member delivers on which weekday, and may
-  change a single date. Everybody signed in can see the routine.
+  change a single date. Everybody signed in can see the routine, with the name
+  and phone number of the person who delivers.
 - Changing the week applies from today. Days that have passed stay as they were.
 - The routine is information: any staff member can collect and deliver.
 

@@ -28,6 +28,7 @@ Keep the standard request/response format: successful API responses use `{ "data
 | `client/src/charts.tsx`, `chartMath.ts`                                     | The circles: `Ring` for one share, `Donut` for up to five parts with their numbers beside them           |
 | `client/src/BudgetRing.tsx`, `BalanceDonut.tsx`                             | How much of a budget is used; how many teachers are below zero, low or fine                              |
 | `client/src/notices.ts`, `NoticeBell.tsx`                                   | What needs attention for each role: the bell in the top bar and the counts in the menu                   |
+| `client/src/cart.ts`                                                        | The cart: dishes by location, one order per location, kept in the browser per account                    |
 | `client/src/icons.tsx`                                                      | The icons, drawn as SVG; no icon font or emoji                                                           |
 | `client/src/pages/TeacherPages.tsx`                                         | Teacher overview, menu/cart/order submission, orders/cancellation and personal budget/ledger             |
 | `client/src/pages/OperationsPage.tsx`, `OrdersPage.tsx`, `orderActions.tsx` | Daily operations, the order list with printing, and the collect/deliver/adjust/cancel dialogs they share |

@@ -116,7 +116,8 @@ connection, so the first query after a quiet spell is slightly slower.
 | `npm run dev:client`        | Start the frontend                      |
 | `npm run db:migrate`        | Apply pending migrations                |
 | `npm run db:migrate:status` | Show applied and pending migrations     |
-| `npm run db:seed`           | Reset and reload fictional demo data    |
+| `npm run db:seed`           | Delete everything, load demo data       |
+| `npm run db:menus`          | Add the vendor menus, delete nothing    |
 | `npm test`                  | Unit and integration tests              |
 | `npm run test:client`       | Client logic tests (no database)        |
 | `npm run test:watch`        | Same, in watch mode                     |
