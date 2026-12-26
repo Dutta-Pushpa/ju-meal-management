@@ -310,7 +310,7 @@ export default function App() {
           {page === 'overview' && (
             <TeacherOverview token={token} user={user} onNavigate={setView} />
           )}
-          {page === 'meals' && <TeacherMeals token={token} />}
+          {page === 'meals' && <TeacherMeals token={token} user={user} />}
           {page === 'my-orders' && <TeacherOrders token={token} />}
           {page === 'budget' && <TeacherBudget token={token} />}
           {page === 'operations' && <OperationsPage token={token} user={user} />}

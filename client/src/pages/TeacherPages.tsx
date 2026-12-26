@@ -1,11 +1,28 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api, apiAll, asMessage, currentDhakaMonth, dhakaClock, todayInDhaka } from '../api';
 import { BudgetRing } from '../BudgetRing';
+import {
+  cartTotal,
+  dishCount,
+  MAX_QUANTITY,
+  orderRequest,
+  partProblem,
+  partTotal,
+  quantityOf,
+  readCart,
+  refreshPart,
+  removePart,
+  setAlternative,
+  setNote,
+  setQuantity,
+  storeCart,
+  type Cart,
+  type CartPart,
+} from '../cart';
 import { count, dhakaTime, longDate, money, takaToMinor } from '../format';
 import { useLoad } from '../hooks';
 import { Icon } from '../icons';
 import { duration, LOW_BALANCE_MINOR, minutesUntil } from '../notices';
-import { createCheckoutKeys } from '../checkout';
 import { ENTRY_NAMES } from './admin/BudgetPage';
 import type {
   BudgetRequest,
@@ -42,6 +59,11 @@ import {
 function splitMonth(monthValue: string): { year: number; month: number } {
   const [year, month] = monthValue.split('-').map(Number);
   return { year: year ?? new Date().getFullYear(), month: month ?? new Date().getMonth() + 1 };
+}
+
+interface Menu {
+  location: { id: number; name: string };
+  items: MenuItem[];
 }
 
 interface Deadlines {
@@ -314,23 +336,44 @@ function OrderTable({ orders, action }: { orders: Order[]; action?: (order: Orde
   );
 }
 
-export function TeacherMeals({ token }: { token: string }) {
+export function TeacherMeals({ token, user }: { token: string; user: User }) {
   const [locations, setLocations] = useState<Location[]>([]);
-  const [locationId, setLocationId] = useState('');
-  const [items, setItems] = useState<MenuItem[]>([]);
-  const [cart, setCart] = useState<Record<number, number>>({});
-  const [notes, setNotes] = useState<Record<number, string>>({});
+  const [locationId, setLocationId] = useState<number>();
+  const [items, setItems] = useState<MenuItem[]>();
+  const [cart, setCart] = useState(() => readCart(user.id));
+  const [changes, setChanges] = useState<string[]>([]);
+  const [reviewing, setReviewing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [search, setSearch] = useState('');
-  const [alternativeName, setAlternativeName] = useState('');
-  const [alternativePrice, setAlternativePrice] = useState('');
   const [budget, setBudget] = useState<BudgetSummary | null>(null);
-  const checkoutKeys = useRef(createCheckoutKeys());
+  const cartCard = useRef<HTMLDivElement>(null);
+  const [cartInView, setCartInView] = useState(false);
   const deadlines = useLoad(() => api<Deadlines>('/orders/deadlines', { token }), [token]);
   const closed = deadlines.data !== undefined && dhakaClock() >= deadlines.data.orderBy;
+
+  useEffect(() => storeCart(user.id, cart), [user.id, cart]);
+
+  // The bar that leads to the cart is only in the way once the cart is on screen.
+  const ready = !loading && locations.length > 0;
+  useEffect(() => {
+    const element = cartCard.current;
+    if (!element) return;
+    const observer = new IntersectionObserver(([entry]) =>
+      setCartInView(entry?.isIntersecting ?? false),
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [ready]);
+
+  /** Bring one location's part of the cart in line with its menu. */
+  function followMenu(id: number, menu: MenuItem[]) {
+    setCart((old) => refreshPart(old, id, menu).cart);
+    const found = refreshPart(readCart(user.id), id, menu).changes;
+    if (found.length) setChanges((old) => [...new Set([...old, ...found])]);
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -352,7 +395,22 @@ export function TeacherMeals({ token }: { token: string }) {
       .then((data) => {
         if (cancelled) return;
         setLocations(data);
-        if (data[0]) setLocationId(String(data[0].id));
+        setLocationId(data[0]?.id);
+        // The cart may be from earlier: a location can have closed since, and the
+        // menus of the others can have changed.
+        for (const part of readCart(user.id)) {
+          if (!data.some((location) => location.id === part.locationId)) {
+            followMenu(part.locationId, []);
+          } else if (part.locationId !== data[0]?.id) {
+            api<Menu>(`/locations/${part.locationId}/menu`, { token })
+              .then((menu) => {
+                if (!cancelled) followMenu(part.locationId, menu.items);
+              })
+              .catch(() => {
+                /* The server checks every dish again when the order is placed. */
+              });
+          }
+        }
       })
       .catch((e) => {
         if (!cancelled) setError(asMessage(e));
@@ -363,95 +421,84 @@ export function TeacherMeals({ token }: { token: string }) {
     return () => {
       cancelled = true;
     };
-  }, [token]);
+  }, [token, user.id]);
 
   useEffect(() => {
-    if (!locationId) {
-      setItems([]);
-      return;
-    }
+    if (locationId === undefined) return;
     let cancelled = false;
-    setItems([]);
-    setCart({});
-    setNotes({});
+    setItems(undefined);
     setError('');
-    api<{ location: { id: number; name: string }; items: MenuItem[] }>(
-      `/locations/${locationId}/menu`,
-      { token },
-    )
+    api<Menu>(`/locations/${locationId}/menu`, { token })
       .then((data) => {
-        if (!cancelled) setItems(data.items);
+        if (cancelled) return;
+        setItems(data.items);
+        followMenu(locationId, data.items);
       })
       .catch((e) => {
-        if (!cancelled) setError(asMessage(e));
+        if (cancelled) return;
+        setItems([]);
+        setError(asMessage(e));
       });
     return () => {
       cancelled = true;
     };
   }, [token, locationId]);
 
+  const location = locations.find((entry) => entry.id === locationId);
   const visibleItems = useMemo(
     () =>
-      items.filter((item) =>
+      (items ?? []).filter((item) =>
         `${item.name} ${item.description ?? ''} ${item.category ?? ''}`
           .toLowerCase()
-          .includes(search.toLowerCase()),
+          .includes(search.trim().toLowerCase()),
       ),
     [items, search],
   );
-  const cartItems = items.filter((item) => (cart[item.id] ?? 0) > 0);
-  const totalMinor = cartItems.reduce(
-    (sum, item) => sum + item.price.amountMinor * cart[item.id],
-    0,
-  );
-  const setQuantity = (id: number, next: number) =>
-    setCart((old) => ({ ...old, [id]: Math.min(100, Math.max(0, next)) }));
+  const totalMinor = cartTotal(cart);
+  const dishes = count(dishCount(cart), 'dish', 'dishes');
 
-  async function submitOrder() {
-    if (!locationId || !cartItems.length) return;
-    const alternativeMinor = takaToMinor(alternativePrice);
-    if (alternativeName.trim() && !alternativeMinor) {
-      setError('Enter a price for the alternative dish, or leave its name blank.');
-      return;
-    }
+  function review() {
+    const problem = cart.map(partProblem).find(Boolean);
+    setError(problem ?? '');
+    setSuccess('');
+    if (problem) window.scrollTo({ top: 0, behavior: 'instant' });
+    else setReviewing(true);
+  }
+
+  /** One order per location. What was placed leaves the cart; the rest stays. */
+  async function submitOrders() {
     setSubmitting(true);
     setError('');
     setSuccess('');
-    try {
-      const request = {
-        orderDate: todayInDhaka(),
-        foodLocationId: Number(locationId),
-        items: cartItems.map((item) => ({
-          menuItemId: item.id,
-          quantity: cart[item.id],
-          notes: notes[item.id] || undefined,
-        })),
-        ...(alternativeName.trim() && alternativeMinor
-          ? {
-              alternativeItemName: alternativeName.trim(),
-              alternativeUnitPriceMinor: alternativeMinor,
-            }
-          : {}),
-      };
-      const order = await api<Order>('/orders', {
-        token,
-        method: 'POST',
-        body: { ...request, idempotencyKey: checkoutKeys.current.keyFor(request) },
-      });
-      checkoutKeys.current.confirmed();
-      setSuccess(`Order #${order.id} confirmed. Total: ${order.total.amountFormatted}.`);
-      setCart({});
-      setNotes({});
-      setAlternativeName('');
-      setAlternativePrice('');
-      setBudget(await api<BudgetSummary>('/teacher/budget', { token }).catch(() => budget));
-    } catch (e) {
-      setError(asMessage(e));
-    } finally {
-      setSubmitting(false);
-      // The answer is shown at the top; the button may be a long way down.
-      window.scrollTo({ top: 0, behavior: 'instant' });
+    const placed: string[] = [];
+    const orderDate = todayInDhaka();
+    for (const part of cart) {
+      try {
+        const order = await api<Order>('/orders', {
+          token,
+          method: 'POST',
+          body: orderRequest(part, orderDate),
+        });
+        placed.push(
+          `Order #${order.id} at ${part.locationName}, ${money(order.total.amountMinor)}`,
+        );
+        setCart((old) => removePart(old, part.locationId));
+      } catch (e) {
+        setError(
+          `The order at ${part.locationName} was not confirmed: ${asMessage(e)} It is still in your cart.`,
+        );
+        break;
+      }
     }
+    if (placed.length) {
+      setSuccess(`Confirmed: ${placed.join('; ')}.`);
+      setChanges([]);
+      setBudget(await api<BudgetSummary>('/teacher/budget', { token }).catch(() => budget));
+    }
+    setSubmitting(false);
+    setReviewing(false);
+    // The answer is shown at the top; the button may be a long way down.
+    window.scrollTo({ top: 0, behavior: 'instant' });
   }
 
   /** Dishes under their category, in the order the location lists them. */
@@ -462,12 +509,26 @@ export function TeacherMeals({ token }: { token: string }) {
   }
   const minutesLeft = deadlines.data ? minutesUntil(dhakaClock(), deadlines.data.orderBy) : 0;
   const balanceAfter = budget && budget.available.amountMinor - totalMinor;
+  const totals = (
+    <dl className="cart-total">
+      <dt>Total</dt>
+      <dd>{money(totalMinor)}</dd>
+      {balanceAfter !== null && (
+        <>
+          <dt>Balance afterwards</dt>
+          <dd className={balanceAfter < 0 ? 'amount-negative' : undefined}>
+            {money(balanceAfter)}
+          </dd>
+        </>
+      )}
+    </dl>
+  );
 
   return (
     <>
       <PageHeader
         title="Order a meal"
-        description="Choose one food location, then the dishes you want for today."
+        description="Add dishes from any food location to your cart, then order them together."
         action={
           deadlines.data &&
           !closed && (
@@ -478,16 +539,21 @@ export function TeacherMeals({ token }: { token: string }) {
           )
         }
       />
-      {error && <Alert>{error}</Alert>}
-      {closed && (
-        <Alert tone="warning">
-          <strong>Ordering for today closed at {deadlines.data!.orderBy}.</strong> You can look at
-          the menus and order tomorrow.
-        </Alert>
-      )}
       {success && (
         <Alert tone="success" onClose={() => setSuccess('')}>
           {success}
+        </Alert>
+      )}
+      {error && <Alert>{error}</Alert>}
+      {changes.length > 0 && (
+        <Alert tone="warning" onClose={() => setChanges([])}>
+          <strong>Your cart has changed.</strong> {changes.join(' ')}
+        </Alert>
+      )}
+      {closed && (
+        <Alert tone="warning">
+          <strong>Ordering for today closed at {deadlines.data!.orderBy}.</strong> You can fill your
+          cart now and order tomorrow.
         </Alert>
       )}
       {budget && <BalanceWarning budget={budget} />}
@@ -503,20 +569,29 @@ export function TeacherMeals({ token }: { token: string }) {
         <div className="meal-layout">
           <Card>
             <div className="places" role="group" aria-label="Food locations">
-              {locations.map((location) => (
-                <button
-                  key={location.id}
-                  aria-pressed={String(location.id) === locationId}
-                  onClick={() => setLocationId(String(location.id))}
-                >
-                  {location.name} {location.nameBn && <small>{location.nameBn}</small>}
-                </button>
-              ))}
+              {locations.map((entry) => {
+                const inCart = dishCount(cart.filter((part) => part.locationId === entry.id));
+                return (
+                  <button
+                    key={entry.id}
+                    aria-pressed={entry.id === locationId}
+                    onClick={() => setLocationId(entry.id)}
+                  >
+                    {entry.name} {entry.nameBn && <small>{entry.nameBn}</small>}
+                    {inCart > 0 && (
+                      <span className="place-count">
+                        {inCart}
+                        <span className="sr-only"> in the cart</span>
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
             <div className="toolbar">
               <div>
-                <h2>Menu at {locations.find((l) => String(l.id) === locationId)?.name}</h2>
-                <p>{locations.find((l) => String(l.id) === locationId)?.description}</p>
+                <h2>Menu at {location?.name}</h2>
+                <p>{location?.description}</p>
               </div>
               <SearchInput
                 label="Search menu"
@@ -525,16 +600,18 @@ export function TeacherMeals({ token }: { token: string }) {
                 onChange={setSearch}
               />
             </div>
-            {items.length === 0 ? (
+            {!items || !location ? (
+              <Loading />
+            ) : items.length === 0 ? (
               <Empty icon="meal" title="Nothing on the menu here today" />
             ) : visibleItems.length === 0 ? (
               <Empty icon="search" title="No matching dishes" detail="Try another search." />
             ) : (
-              [...groups].map(([name, dishes]) => (
+              [...groups].map(([name, dishesInGroup]) => (
                 <section className="dish-group" key={name}>
                   <h3>{name}</h3>
-                  {dishes.map((item) => {
-                    const quantity = cart[item.id] ?? 0;
+                  {dishesInGroup.map((item) => {
+                    const quantity = quantityOf(cart, location.id, item.id);
                     return (
                       <div className={quantity ? 'dish chosen' : 'dish'} key={item.id}>
                         <div>
@@ -542,33 +619,24 @@ export function TeacherMeals({ token }: { token: string }) {
                           {item.description && <small>{item.description}</small>}
                         </div>
                         <span className="dish-price">{money(item.price.amountMinor)}</span>
-                        <div className="stepper">
-                          <button
-                            aria-label={`Remove one ${item.name}`}
-                            onClick={() => setQuantity(item.id, quantity - 1)}
-                            disabled={!quantity}
-                          >
-                            <Icon name="minus" />
-                          </button>
-                          <span>{quantity}</span>
-                          <button
-                            aria-label={`Add one ${item.name}`}
-                            onClick={() => setQuantity(item.id, quantity + 1)}
-                            disabled={quantity >= 100}
-                          >
-                            <Icon name="plus" />
-                          </button>
-                        </div>
-                        {quantity > 0 && (
-                          <Input
-                            aria-label={`Note for ${item.name}`}
-                            placeholder="Note for this dish (optional)"
-                            value={notes[item.id] ?? ''}
-                            onChange={(e) =>
-                              setNotes((old) => ({ ...old, [item.id]: e.target.value }))
-                            }
-                          />
-                        )}
+                        <QuantityStepper
+                          name={item.name}
+                          quantity={quantity}
+                          onChange={(next) =>
+                            setCart((old) =>
+                              setQuantity(
+                                old,
+                                location,
+                                {
+                                  menuItemId: item.id,
+                                  name: item.name,
+                                  priceMinor: item.price.amountMinor,
+                                },
+                                next,
+                              ),
+                            )
+                          }
+                        />
                       </div>
                     );
                   })}
@@ -576,94 +644,188 @@ export function TeacherMeals({ token }: { token: string }) {
               ))
             )}
           </Card>
-          <Card className="cart">
-            <h2>
-              Your order
-              {cartItems.length > 0 &&
-                ` (${count(
-                  cartItems.reduce((sum, item) => sum + cart[item.id], 0),
-                  'dish',
-                  'dishes',
-                )})`}
-            </h2>
-            {cartItems.length ? (
-              <div>
-                {cartItems.map((item) => (
-                  <div className="cart-line" key={item.id}>
-                    <div>
-                      <strong>{item.name}</strong>
-                      <small>
-                        {cart[item.id]} × {money(item.price.amountMinor)}
-                      </small>
-                    </div>
-                    <strong>{money(item.price.amountMinor * cart[item.id])}</strong>
-                    <button
-                      className="icon-button"
-                      aria-label={`Remove ${item.name}`}
-                      onClick={() => setQuantity(item.id, 0)}
-                    >
-                      <Icon name="close" size={16} />
-                    </button>
-                  </div>
-                ))}
+          <div ref={cartCard} className="cart-anchor">
+            <Card className="cart">
+              <div className="card-heading">
+                <h2>Your cart{cart.length > 0 && ` (${dishes})`}</h2>
+                {cart.length > 0 && (
+                  <Button variant="ghost" onClick={() => setCart([])}>
+                    Empty
+                  </Button>
+                )}
               </div>
-            ) : (
-              <p className="muted">Nothing chosen yet. Add a dish with the + button.</p>
-            )}
-            {cartItems.length > 0 && (
-              <>
-                <details>
-                  <summary>Name another dish in case one is sold out</summary>
-                  <div className="form-stack">
-                    <Field label="Other dish">
-                      <Input
-                        value={alternativeName}
-                        onChange={(e) => setAlternativeName(e.target.value)}
-                      />
-                    </Field>
-                    <Field label="Its price (৳)">
-                      <Input
-                        type="number"
-                        min="0.01"
-                        step="0.01"
-                        value={alternativePrice}
-                        onChange={(e) => setAlternativePrice(e.target.value)}
-                        placeholder="e.g. 80"
-                      />
-                    </Field>
-                  </div>
-                </details>
-                <dl className="cart-total">
-                  <dt>Total</dt>
-                  <dd>{money(totalMinor)}</dd>
-                  {balanceAfter !== null && (
-                    <>
-                      <dt>Balance after this order</dt>
-                      <dd className={balanceAfter < 0 ? 'amount-negative' : undefined}>
-                        {money(balanceAfter)}
-                      </dd>
-                    </>
-                  )}
-                </dl>
-              </>
-            )}
-            <Button
-              block
-              disabled={!cartItems.length || submitting || closed}
-              onClick={() => void submitOrder()}
-            >
-              {submitting
-                ? 'Sending…'
-                : `Confirm order${totalMinor ? `, ${money(totalMinor)}` : ''}`}
-            </Button>
-            <small className="muted">
-              The total is taken from your balance now. If the meal costs more or less in the end,
-              the difference is settled on delivery.
-            </small>
-          </Card>
+              {cart.length === 0 && (
+                <p className="muted">
+                  Nothing chosen yet. Add dishes with the + button, from as many locations as you
+                  like.
+                </p>
+              )}
+              {cart.map((part) => (
+                <CartPartView key={part.locationId} part={part} onChange={setCart} />
+              ))}
+              {cart.length > 1 && (
+                <small className="muted">
+                  This becomes {cart.length} orders, one for each location.
+                </small>
+              )}
+              <div className="cart-foot">
+                {cart.length > 0 && totals}
+                <Button block disabled={!cart.length || closed} onClick={review}>
+                  Proceed to order
+                </Button>
+              </div>
+              <small className="muted">
+                The total is taken from your balance when you confirm. If the meal costs more or
+                less in the end, the difference is settled on delivery.
+              </small>
+            </Card>
+          </div>
         </div>
       )}
+      {cart.length > 0 && ready && !cartInView && (
+        <button
+          className="cart-bar"
+          onClick={() => cartCard.current?.scrollIntoView({ block: 'start' })}
+        >
+          <span>View cart, {dishes}</span>
+          <strong>{money(totalMinor)}</strong>
+        </button>
+      )}
+      {reviewing && (
+        <Modal
+          title={cart.length > 1 ? `Confirm ${cart.length} orders` : 'Confirm your order'}
+          onClose={() => !submitting && setReviewing(false)}
+        >
+          {cart.map((part) => (
+            <section className="review-part" key={part.locationId}>
+              <h3>
+                {part.locationName} <span>{money(partTotal(part))}</span>
+              </h3>
+              <ul>
+                {part.lines.map((line) => (
+                  <li key={line.menuItemId}>
+                    {line.name} <strong>× {line.quantity}</strong>
+                    {line.note.trim() && <small>{line.note}</small>}
+                  </li>
+                ))}
+              </ul>
+              {part.alternativeName.trim() && (
+                <small className="muted">If one is sold out: {part.alternativeName}</small>
+              )}
+            </section>
+          ))}
+          {totals}
+          <div className="modal-actions">
+            <Button variant="secondary" disabled={submitting} onClick={() => setReviewing(false)}>
+              Back to the cart
+            </Button>
+            <Button disabled={submitting} onClick={() => void submitOrders()}>
+              {submitting ? 'Sending…' : `Confirm, ${money(totalMinor)}`}
+            </Button>
+          </div>
+        </Modal>
+      )}
     </>
+  );
+}
+
+function QuantityStepper({
+  name,
+  quantity,
+  onChange,
+}: {
+  name: string;
+  quantity: number;
+  onChange: (next: number) => void;
+}) {
+  return (
+    <div className="stepper">
+      <button
+        aria-label={`Remove one ${name}`}
+        onClick={() => onChange(quantity - 1)}
+        disabled={!quantity}
+      >
+        <Icon name="minus" />
+      </button>
+      <span>{quantity}</span>
+      <button
+        aria-label={`Add one ${name}`}
+        onClick={() => onChange(quantity + 1)}
+        disabled={quantity >= MAX_QUANTITY}
+      >
+        <Icon name="plus" />
+      </button>
+    </div>
+  );
+}
+
+/** What is in the cart from one location. */
+function CartPartView({
+  part,
+  onChange,
+}: {
+  part: CartPart;
+  onChange: (change: (cart: Cart) => Cart) => void;
+}) {
+  const location = { id: part.locationId, name: part.locationName };
+  return (
+    <section className="cart-part" aria-label={`From ${part.locationName}`}>
+      <h3>
+        {part.locationName} <span>{money(partTotal(part))}</span>
+      </h3>
+      {part.lines.map((line) => (
+        <div className="cart-line" key={line.menuItemId}>
+          <div>
+            <strong>{line.name}</strong>
+            <small>{money(line.priceMinor * line.quantity)}</small>
+          </div>
+          <QuantityStepper
+            name={`${line.name} in the cart`}
+            quantity={line.quantity}
+            onChange={(next) => onChange((old) => setQuantity(old, location, line, next))}
+          />
+          <Input
+            aria-label={`Note for ${line.name}`}
+            placeholder="Note (optional)"
+            maxLength={500}
+            value={line.note}
+            onChange={(e) =>
+              onChange((old) => setNote(old, part.locationId, line.menuItemId, e.target.value))
+            }
+          />
+        </div>
+      ))}
+      <details>
+        <summary>Name another dish in case one is sold out</summary>
+        <div className="form-stack">
+          <Field label="Other dish">
+            <Input
+              maxLength={200}
+              value={part.alternativeName}
+              onChange={(e) =>
+                onChange((old) =>
+                  setAlternative(old, part.locationId, { alternativeName: e.target.value }),
+                )
+              }
+            />
+          </Field>
+          <Field label="Its price (৳)">
+            <Input
+              type="number"
+              min="0.01"
+              step="0.01"
+              placeholder="e.g. 80"
+              value={part.alternativePrice}
+              onChange={(e) =>
+                onChange((old) =>
+                  setAlternative(old, part.locationId, { alternativePrice: e.target.value }),
+                )
+              }
+            />
+          </Field>
+        </div>
+      </details>
+    </section>
   );
 }
 
