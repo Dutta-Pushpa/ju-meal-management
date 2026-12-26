@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from 'react';
 import { api } from '../api';
 import { useAction } from '../hooks';
+import { setThemeChoice, useTheme } from '../theme';
 import type { LoginResponse, User } from '../types';
-import { Alert, Button, Card, Field, Input, PageHeader } from '../ui';
+import { Alert, Button, Card, Field, Input, PageHeader, Tabs } from '../ui';
 
 const ROLE_NAMES = { ADMIN: 'Administrator', STAFF: 'Meal staff', TEACHER: 'Teacher' } as const;
 
@@ -15,6 +16,7 @@ export function AccountPage({
   user: User;
   onNewSession: (login: LoginResponse) => void;
 }) {
+  const { choice } = useTheme();
   return (
     <>
       <PageHeader title={user.fullName} description={user.email} />
@@ -45,6 +47,24 @@ export function AccountPage({
             <dt>Member since</dt>
             <dd>{new Date(user.createdAt).toLocaleDateString('en-GB')}</dd>
           </dl>
+        </Card>
+        <Card>
+          <div className="card-heading">
+            <div>
+              <h2>Appearance</h2>
+              <p>Kept on this device only.</p>
+            </div>
+          </div>
+          <Tabs
+            label="Appearance"
+            value={choice}
+            onChange={setThemeChoice}
+            options={[
+              { value: 'system', label: 'Same as device' },
+              { value: 'light', label: 'Light' },
+              { value: 'dark', label: 'Dark' },
+            ]}
+          />
         </Card>
       </div>
     </>

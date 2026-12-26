@@ -120,6 +120,7 @@ Open `http://localhost:5173`. Vite forwards `/api` and `/health` to the Express 
 ### Part E — How pages should look
 
 - Take colours and sizes from the variables at the top of `styles.css`. Navy is the site itself; amber, blue, green and red only stand for a state.
+- Every colour needs a value in the dark theme too (`:root[data-theme='dark']` in `styles.css`). Use `--navy` under white text and `--navy-text` for writing and lines. `src/theme.ts` keeps the choice (device, light or dark) in `localStorage`; `public/theme.js` applies it before the first paint and is a file of its own because the site's content security policy blocks inline scripts.
 - A state is always an icon and a word (`StatusPill`), never a colour alone. Staff see the work left ("To collect", "To deliver"), teachers see where the meal is ("Ordered", "On its way").
 - Lists of records are tables: `TableWrap stack` with a `data-label` on cells that need their column named when a row becomes a block. Use `stack="wide"` for tables with many columns, `useSort` for sortable headings, and `RowMenu` for what is rarely done to a row.
 - One solid button per area for the main action; the others are outlined.

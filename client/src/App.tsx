@@ -11,6 +11,7 @@ import { RoutinePage } from './pages/RoutinePage';
 import { TeacherBudget, TeacherMeals, TeacherOrders, TeacherOverview } from './pages/TeacherPages';
 import { Icon, type IconName } from './icons';
 import { NoticeBell, useNotices } from './NoticeBell';
+import { ThemeButton } from './ThemeButton';
 import { Alert, Avatar, Button, Field, Input, Select, Tabs } from './ui';
 
 interface NavigationItem {
@@ -294,6 +295,7 @@ export default function App() {
             <Icon name="menu" size={24} />
           </button>
           <span className="topbar-date">{longDate(todayInDhaka())}</span>
+          <ThemeButton />
           <NoticeBell notices={notices} onOpen={open} />
           <button className="account-button" onClick={() => open('account')} title="My account">
             <Avatar name={user.fullName} />
@@ -436,6 +438,7 @@ function AuthScreen({
         <small>Jahangirnagar University, Savar, Dhaka</small>
       </section>
       <section className="auth-panel">
+        <ThemeButton />
         <div>
           <h2>{mode === 'login' ? 'Sign in' : 'Create an account'}</h2>
           {notice && (
