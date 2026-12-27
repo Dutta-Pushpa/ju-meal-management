@@ -32,6 +32,7 @@ export function OrdersPage({ token }: { token: string }) {
     from: todayInDhaka(),
     to: todayInDhaka(),
     locationId: '',
+    itemStatus: '',
     status: '',
     search: '',
   });
@@ -134,6 +135,17 @@ export function OrdersPage({ token }: { token: string }) {
               onChange={(e) => filter({ search: e.target.value })}
             />
           </Field>
+          <Field label="Dish progress">
+            <Select
+              value={filters.itemStatus}
+              onChange={(e) => filter({ itemStatus: e.target.value })}
+            >
+              <option value="">Any dish status</option>
+              <option value="PENDING">Waiting to collect</option>
+              <option value="COLLECTED">Collected</option>
+              <option value="DELIVERED">Delivered</option>
+            </Select>
+          </Field>
         </div>
       </Card>
       <Tabs
@@ -194,7 +206,12 @@ export function OrdersPage({ token }: { token: string }) {
                       <Person name={order.teacher.fullName} detail={`Order #${order.id}`} />
                     </td>
                     <td className="cell-text">
-                      <OrderItems order={order} />
+                      <OrderItems
+                        order={order}
+                        canCollect={order.orderDate <= todayInDhaka()}
+                        collecting={actions.busy}
+                        onCollectItem={(itemId) => actions.collectItem(order, itemId)}
+                      />
                     </td>
                     <td data-label="Location">
                       {order.foodLocations.map((place) => place.name).join(', ')}

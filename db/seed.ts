@@ -11,9 +11,8 @@ import { resolveConnectionString } from './migrate.js';
  * Seed runner.
  *
  * Loads fictional demonstration data so a fresh checkout has something to show
- * without anyone having to type rows in by hand. Safe to run repeatedly: each
- * file truncates the demo tables first, so the same command always produces the
- * same result.
+ * without anyone having to type rows in by hand. The full seed resets demo
+ * tables; menu and activity modes are additive.
  *
  * Password hashes are generated here rather than committed. A hash in the
  * repository is a credential waiting to be lifted, and a bcrypt hash generated
@@ -22,12 +21,14 @@ import { resolveConnectionString } from './migrate.js';
  * Usage:
  *   npm run db:seed     replace everything with demo data
  *   npm run db:menus    only add the vendor menu cards; nothing is deleted
+ *   npm run db:activity add activity to existing demo accounts; nothing is deleted
  */
 
 const SEEDS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'seeds');
 
 /** The one file that only adds rows, so it may run on a database in use. */
 const MENUS_FILE = '002_vendor_menus.sql';
+const ACTIVITY_FILE = '004_demo_activity_additive.sql';
 
 /** The documented development credentials. Never reuse these in production. */
 const DEMO_PASSWORDS = {
@@ -106,7 +107,9 @@ function substitute(sql: string, values: Record<string, string>): string {
   return result;
 }
 
-async function seed(menusOnly: boolean): Promise<void> {
+type SeedMode = 'full' | 'menus' | 'activity';
+
+async function seed(mode: SeedMode): Promise<void> {
   const result = loadConfig();
 
   if (!result.ok) {
@@ -128,10 +131,11 @@ async function seed(menusOnly: boolean): Promise<void> {
 
   // Seeding writes demo data into whatever database the connection string
   // points at. A guard is cheap insurance against wiping the wrong one.
-  if (config.NODE_ENV === 'production' && !menusOnly) {
+  if (config.NODE_ENV === 'production' && mode !== 'menus') {
     console.error(
-      'Refusing to seed with NODE_ENV=production. ' +
-        'The seed replaces every row in the demo tables.',
+      mode === 'activity'
+        ? 'Refusing to add demo activity with NODE_ENV=production.'
+        : 'Refusing to seed with NODE_ENV=production. The seed replaces every row in the demo tables.',
     );
     process.exitCode = 1;
     return;
@@ -145,10 +149,13 @@ async function seed(menusOnly: boolean): Promise<void> {
     }
   })();
 
-  const files = menusOnly
-    ? [MENUS_FILE]
-    : (await readdir(SEEDS_DIR)).filter((f) => f.endsWith('.sql')).sort();
-  const hashes = menusOnly ? {} : await hashAll();
+  const files =
+    mode === 'menus'
+      ? [MENUS_FILE]
+      : mode === 'activity'
+        ? [ACTIVITY_FILE]
+        : (await readdir(SEEDS_DIR)).filter((f) => f.endsWith('.sql')).sort();
+  const hashes = mode === 'full' ? await hashAll() : {};
 
   const client = new Client({
     connectionString,
@@ -181,8 +188,15 @@ async function seed(menusOnly: boolean): Promise<void> {
       }
     }
 
-    if (menusOnly) {
+    if (mode === 'menus') {
       console.log('\nMenu cards are in place. Nothing was deleted or repriced.');
+      return;
+    }
+
+    if (mode === 'activity') {
+      console.log(
+        '\nDemo activity added to existing accounts. Nothing was deleted or overwritten.',
+      );
       return;
     }
 
@@ -201,4 +215,20 @@ async function seed(menusOnly: boolean): Promise<void> {
   }
 }
 
-await seed(process.argv.includes('--menus-only'));
+const flags = process.argv.slice(2).filter((arg) => arg.startsWith('--'));
+const modeFlags = flags.filter((flag) => ['--menus-only', '--activity-only'].includes(flag));
+if (
+  flags.some((flag) => !['--menus-only', '--activity-only'].includes(flag)) ||
+  modeFlags.length > 1
+) {
+  console.error('Usage: db:seed [--menus-only | --activity-only]');
+  process.exitCode = 1;
+} else {
+  const mode: SeedMode =
+    modeFlags[0] === '--menus-only'
+      ? 'menus'
+      : modeFlags[0] === '--activity-only'
+        ? 'activity'
+        : 'full';
+  await seed(mode);
+}

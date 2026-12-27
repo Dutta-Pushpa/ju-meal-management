@@ -110,25 +110,26 @@ connection, so the first query after a quiet spell is slightly slower.
 
 ## Commands
 
-| Command                     | Description                             |
-| --------------------------- | --------------------------------------- |
-| `npm run dev:server`        | Start the API in watch mode             |
-| `npm run dev:client`        | Start the frontend                      |
-| `npm run db:migrate`        | Apply pending migrations                |
-| `npm run db:migrate:status` | Show applied and pending migrations     |
-| `npm run db:seed`           | Delete everything, load demo data       |
-| `npm run db:menus`          | Add the vendor menus, delete nothing    |
-| `npm test`                  | Unit and integration tests              |
-| `npm run test:client`       | Client logic tests (no database)        |
-| `npm run test:watch`        | Same, in watch mode                     |
-| `npm run test:coverage`     | Same, with a coverage report            |
-| `npm run test:api`          | Postman collections via Newman          |
-| `npm run test:api:local`    | The same, with its own API and database |
-| `npm run test:api:serve`    | Test API for the Postman app            |
-| `npm run test:load`         | JMeter load test                        |
-| `npm run lint`              | Lint the workspace                      |
-| `npm run typecheck`         | Type-check in strict mode               |
-| `npm run format`            | Format the codebase                     |
+| Command                     | Description                                                                  |
+| --------------------------- | ---------------------------------------------------------------------------- |
+| `npm run dev:server`        | Start the API in watch mode                                                  |
+| `npm run dev:client`        | Start the frontend                                                           |
+| `npm run db:migrate`        | Apply pending migrations                                                     |
+| `npm run db:migrate:status` | Show applied and pending migrations                                          |
+| `npm run db:seed`           | Delete everything, load demo data                                            |
+| `npm run db:menus`          | Add the vendor menus, delete nothing                                         |
+| `npm run db:activity`       | Add repeat-safe fictional activity to existing accounts; demo databases only |
+| `npm test`                  | Unit and integration tests                                                   |
+| `npm run test:client`       | Client logic tests (no database)                                             |
+| `npm run test:watch`        | Same, in watch mode                                                          |
+| `npm run test:coverage`     | Same, with a coverage report                                                 |
+| `npm run test:api`          | Postman collections via Newman                                               |
+| `npm run test:api:local`    | The same, with its own API and database                                      |
+| `npm run test:api:serve`    | Test API for the Postman app                                                 |
+| `npm run test:load`         | JMeter load test                                                             |
+| `npm run lint`              | Lint the workspace                                                           |
+| `npm run typecheck`         | Type-check in strict mode                                                    |
+| `npm run format`            | Format the codebase                                                          |
 
 ## Testing layers
 

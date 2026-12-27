@@ -467,22 +467,32 @@ migration instead.
 
 ## Seed data
 
-`npm run db:seed` runs every file in `db/seeds/` in order. **It deletes everything
-in the database first**, so it always produces the same result; never run it on a
+`npm run db:seed` runs every file in `db/seeds/` in order. **It deletes existing
+demo-table rows first**, so it always produces the same result. Never run it on a
 database with real records.
 
 - `001_demo_data.sql` clears the tables, then loads accounts, locations and history.
 - `002_vendor_menus.sql` adds the menu cards of Prantik, Dairy Gate, Gerua and Bottola.
 - `003_demo_activity.sql` adds a delivery team with phone numbers, today's orders in
   every status, cash payments and budget requests.
+- `004_demo_activity_additive.sql` adds ten dated orders per existing teacher, monthly
+  allocations where missing, ledger activity, request examples and audit history.
 
-`npm run db:menus` runs `002_vendor_menus.sql` alone. It only adds missing dishes and
-locations, and renames "Dairy Farm" to "Dairy Gate", so it is safe on a database in
-use. It keeps prices an administrator has changed.
+`npm run db:menus` runs `002_vendor_menus.sql` alone. It adds missing dishes and
+locations and preserves administrator-set prices. It also applies the fixture's
+documented Dairy Farm to Dairy Gate rename.
 
-It creates food locations and menus, fictional accounts, a delivery routine, and
-six months of orders with matching ledger entries, so every page has something to
-show.
+`npm run db:activity` runs only `004_demo_activity_additive.sql`. It is idempotent
+and does not delete or update existing accounts, vendors, menus, policies, delivery
+schedules, or financial entries. It requires existing active admin and staff users,
+at least one teacher, and at least one available menu item at an active vendor. It
+uses the Asia/Dhaka calendar for dates and inserts fictional demonstration activity.
+The command refuses to run when `NODE_ENV=production`; use it only with a disposable
+demo database. Existing current-month allocations and pending requests are preserved.
+
+The full seed creates fictional accounts, locations, menus, a delivery routine, and
+historical orders with matching ledger entries. The additive activity mode creates
+no users or menu records.
 
 **Every seeded record is fictional.** Restaurant names are illustrative. Prices
 are not verified real-world prices and must be confirmed before production use.
