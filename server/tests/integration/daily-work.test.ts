@@ -191,6 +191,46 @@ describe('the order list', () => {
     expect((await api.call(teacher, 'get', '/staff/orders?date=2091-03-01')).status).toBe(403);
   });
 
+  it('filters orders by the state of their dishes', async () => {
+    const id = await placeOrder('2091-03-01');
+    const [item] = await query<{ id: number }>(`SELECT id FROM order_items WHERE order_id = $1`, [
+      id,
+    ]);
+    const matching = async (status: string) =>
+      api.call(staff, 'get', `/staff/orders?from=2091-03-01&to=2091-03-02&itemStatus=${status}`);
+
+    expect(
+      (await matching('PENDING')).body.data.map((order: { id: number }) => order.id),
+    ).toContain(id);
+    expect(
+      (
+        await api.call(staff, 'patch', `/staff/order-items/${item!.id}/status`, {
+          status: 'COLLECTED',
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (await matching('PENDING')).body.data.map((order: { id: number }) => order.id),
+    ).not.toContain(id);
+    expect(
+      (await matching('COLLECTED')).body.data.map((order: { id: number }) => order.id),
+    ).toContain(id);
+    expect(
+      (
+        await api.call(staff, 'patch', `/staff/order-items/${item!.id}/status`, {
+          status: 'DELIVERED',
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (await matching('COLLECTED')).body.data.map((order: { id: number }) => order.id),
+    ).not.toContain(id);
+    expect(
+      (await matching('DELIVERED')).body.data.map((order: { id: number }) => order.id),
+    ).toContain(id);
+    expect((await matching('UNKNOWN')).status).toBe(400);
+  });
+
   it('collects everything at one location in one go', async () => {
     const date = '2091-03-08';
     const ids = [await placeOrder(date), await placeOrder(date), await placeOrder(date)];

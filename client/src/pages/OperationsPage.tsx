@@ -60,6 +60,32 @@ export function OperationsPage({ token, user }: { token: string; user: User }) {
     toDeliver: 0,
     delivered: 0,
   };
+  const uniqueOrders = [
+    ...new Map(
+      (data?.orders.locations.flatMap((group) => group.orders) ?? []).map((order) => [
+        order.id,
+        order,
+      ]),
+    ).values(),
+  ];
+  const pendingItems = uniqueOrders.reduce(
+    (sum, order) =>
+      sum +
+      order.items.reduce(
+        (items, item) => items + (item.status === 'PENDING' ? item.quantity : 0),
+        0,
+      ),
+    0,
+  );
+  const collectedItems = uniqueOrders.reduce(
+    (sum, order) =>
+      sum +
+      order.items.reduce(
+        (items, item) => items + (item.status !== 'PENDING' ? item.quantity : 0),
+        0,
+      ),
+    0,
+  );
 
   return (
     <>
@@ -125,6 +151,18 @@ export function OperationsPage({ token, user }: { token: string; user: User }) {
                   ]}
                 />
               )}
+              <dl className="sum-list sum-list-spaced">
+                <dt>Total orders</dt>
+                <dd>{data.orders.orderCount}</dd>
+                <dt>Pending collection items</dt>
+                <dd>{pendingItems}</dd>
+                <dt>Collected items</dt>
+                <dd>{collectedItems}</dd>
+                <dt>Completed deliveries</dt>
+                <dd>{delivered}</dd>
+                <dt>Outstanding deliveries</dt>
+                <dd>{toDeliver}</dd>
+              </dl>
             </Card>
             <Card>
               <div className="card-heading">
@@ -230,7 +268,13 @@ export function OperationsPage({ token, user }: { token: string; user: User }) {
                           <Person name={order.teacher.fullName} detail={`Order #${order.id}`} />
                         </td>
                         <td className="cell-text">
-                          <OrderItems order={order} locationId={group.location.id} />
+                          <OrderItems
+                            order={order}
+                            locationId={group.location.id}
+                            canCollect={date <= today}
+                            collecting={actions.busy}
+                            onCollectItem={(itemId) => actions.collectItem(order, itemId)}
+                          />
                         </td>
                         <td>
                           <StatusPill status={order.stage} />

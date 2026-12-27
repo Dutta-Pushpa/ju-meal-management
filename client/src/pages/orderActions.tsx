@@ -183,7 +183,20 @@ export function useOrderActions(token: string, reload: () => Promise<void>) {
     </>
   );
 
-  return { busy: action.busy, buttons, dialog, messages, change };
+  function collectItem(order: StaffOrder, itemId: number) {
+    const item = order.items.find((entry) => entry.id === itemId);
+    if (!item) return;
+    void change(async () => {
+      await api(`/staff/order-items/${item.id}/status`, {
+        token,
+        method: 'PATCH',
+        body: { status: 'COLLECTED', note: 'Collected from vendor' },
+      });
+      return `Collected ${item.name} for ${order.teacher.fullName}.`;
+    });
+  }
+
+  return { busy: action.busy, buttons, dialog, messages, change, collectItem };
 }
 
 const TITLES: Record<Kind, string> = {
@@ -349,7 +362,19 @@ function CancelForm({
 }
 
 /** The dishes of an order with the teacher's notes; all of them, or those from one location. */
-export function OrderItems({ order, locationId }: { order: StaffOrder; locationId?: number }) {
+export function OrderItems({
+  order,
+  locationId,
+  canCollect,
+  collecting,
+  onCollectItem,
+}: {
+  order: StaffOrder;
+  locationId?: number;
+  canCollect?: boolean;
+  collecting?: boolean;
+  onCollectItem?: (itemId: number) => void;
+}) {
   const items = order.items.filter(
     (item) => locationId === undefined || item.foodLocation.id === locationId,
   );
@@ -369,6 +394,20 @@ export function OrderItems({ order, locationId }: { order: StaffOrder; locationI
             </small>
           )}
           {item.notes && <small className="order-note"> “{item.notes}”</small>}
+          {canCollect &&
+            order.status === 'CONFIRMED' &&
+            item.status === 'PENDING' &&
+            onCollectItem && (
+              <div className="item-collection-action">
+                <Button
+                  variant="ghost"
+                  disabled={collecting}
+                  onClick={() => onCollectItem(item.id)}
+                >
+                  <Icon name="bag" /> Collect item
+                </Button>
+              </div>
+            )}
         </div>
       ))}
       {locationId !== undefined && elsewhere.length > 0 && (
