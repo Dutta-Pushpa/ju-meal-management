@@ -14,6 +14,7 @@ import {
   Card,
   Empty,
   Input,
+  LoadError,
   Loading,
   PageHeader,
   Person,
@@ -85,7 +86,7 @@ export function OperationsPage({ token, user }: { token: string; user: User }) {
           </div>
         }
       />
-      {error && <Alert>{error}</Alert>}
+      {error && <LoadError error={error} onRetry={() => void reload()} />}
       {actions.messages}
       <Overdue token={token} today={today} onOpen={setDate} />
       {!data ? (

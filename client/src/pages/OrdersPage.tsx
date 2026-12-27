@@ -11,6 +11,7 @@ import {
   Empty,
   Field,
   Input,
+  LoadError,
   Loading,
   PageHeader,
   Person,
@@ -19,7 +20,6 @@ import {
   StatusPill,
   statusName,
   TableWrap,
-  Tabs,
 } from '../ui';
 import { OrderItems, rowClass, useOrderActions } from './orderActions';
 
@@ -92,10 +92,14 @@ export function OrdersPage({ token }: { token: string }) {
           </Button>
         }
       />
-      {(error || printAction.error) && <Alert>{error || printAction.error}</Alert>}
+      {error && <LoadError error={error} onRetry={() => void reload()} />}
+      {locations.error && (
+        <LoadError error={locations.error} onRetry={() => void locations.reload()} />
+      )}
+      {printAction.error && <Alert>{printAction.error}</Alert>}
       {actions.messages}
       <Card>
-        <div className="filter-grid">
+        <div className="filter-grid orders-filter-grid">
           <Field label="From">
             <Input
               type="date"
@@ -136,25 +140,33 @@ export function OrdersPage({ token }: { token: string }) {
           </Field>
         </div>
       </Card>
-      <Tabs
-        label="Status"
-        value={filters.status}
-        onChange={(status) => filter({ status })}
-        options={[
+      <div className="tabs orders-status-strip" role="group" aria-label="Status">
+        {[
           { value: '', label: 'All but cancelled' },
           { value: 'CONFIRMED', label: 'To collect' },
           { value: 'COLLECTED', label: 'To deliver' },
           { value: 'DELIVERED', label: 'Delivered' },
           { value: 'CANCELLED', label: 'Cancelled' },
-        ]}
-      />
+        ].map((option) => (
+          <button
+            key={option.value || 'all'}
+            type="button"
+            aria-pressed={filters.status === option.value}
+            onClick={() => filter({ status: option.value })}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
       {!validDates ? (
         <Empty
           title="Choose a first and a last day"
           detail="The first day must not be after the last."
         />
       ) : !data ? (
-        loading && <Loading />
+        loading ? (
+          <Loading />
+        ) : null
       ) : (
         <Card>
           <div className="toolbar">

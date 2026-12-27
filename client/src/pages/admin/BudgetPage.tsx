@@ -21,6 +21,7 @@ import {
   Field,
   Figures,
   Input,
+  LoadError,
   Loading,
   Modal,
   Nothing,
@@ -90,7 +91,7 @@ export function AdminBudget({ token, user }: { token: string; user: User }) {
     return (
       <>
         <PageHeader title="Monthly budget" />
-        {error && <Alert>{error}</Alert>}
+        {error && <LoadError error={error} onRetry={() => void reload()} />}
         {loading && <Loading />}
       </>
     );
@@ -117,7 +118,7 @@ export function AdminBudget({ token, user }: { token: string; user: User }) {
           </Button>
         }
       />
-      {error && <Alert>{error}</Alert>}
+      {error && <LoadError error={error} onRetry={() => void reload()} />}
       {success && (
         <Alert tone="success" onClose={() => setSuccess('')}>
           {success}
@@ -594,7 +595,9 @@ function PendingRequests({
     if (done) await onSaved(message);
   }
 
-  if (requests.error) return <Alert>{requests.error}</Alert>;
+  if (requests.error)
+    return <LoadError error={requests.error} onRetry={() => void requests.reload()} />;
+  if (requests.loading) return <Loading />;
   if (!requests.data?.length) return null;
   return (
     <Card className="card-requests">
@@ -698,7 +701,7 @@ function DetailsDialog({
       <p>
         {month.label} · balance <Amount value={row.remaining} />
       </p>
-      {ledger.error && <Alert>{ledger.error}</Alert>}
+      {ledger.error && <LoadError error={ledger.error} onRetry={() => void ledger.reload()} />}
       {ledger.data?.length === 0 && <Empty title={`Nothing booked in ${month.label} yet`} />}
       {!ledger.data && ledger.loading && <Loading />}
       {ledger.data && ledger.data.length > 0 && (

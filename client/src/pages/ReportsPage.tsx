@@ -9,7 +9,6 @@ import { biggest } from '../chartMath';
 import { Donut } from '../charts';
 import type { DailyReport, MonthlyReportMonth, User } from '../types';
 import {
-  Alert,
   Amount,
   Button,
   Card,
@@ -17,6 +16,7 @@ import {
   Field,
   Figures,
   Input,
+  LoadError,
   Loading,
   PageHeader,
   Person,
@@ -81,7 +81,7 @@ export function ReportsPage({ token, user }: { token: string; user: User }) {
 
 function Daily({ token }: { token: string }) {
   const [date, setDate] = useState(todayInDhaka());
-  const { data, error, loading } = useLoad(
+  const { data, error, loading, reload } = useLoad(
     async () =>
       date ? api<DailyReport>(`/staff/reports/daily?date=${date}`, { token }) : undefined,
     [token, date],
@@ -95,7 +95,7 @@ function Daily({ token }: { token: string }) {
           <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
         </Field>
       </div>
-      {error && <Alert>{error}</Alert>}
+      {error && <LoadError error={error} onRetry={() => void reload()} />}
       {!date && <Empty title="Choose a day" />}
       {!data || !counts ? (
         loading && <Loading />
@@ -259,7 +259,7 @@ function Monthly({
   onMonth: (month: string) => void;
 }) {
   const [chosen, setChosen] = useState(month);
-  const { data, error, loading } = useLoad(async () => {
+  const { data, error, loading, reload } = useLoad(async () => {
     const [year, monthNumber] = chosen.split('-').map(Number);
     return year && monthNumber
       ? api<{ months: MonthlyReportMonth[] }>(
@@ -303,7 +303,7 @@ function Monthly({
           />
         </Field>
       </div>
-      {error && <Alert>{error}</Alert>}
+      {error && <LoadError error={error} onRetry={() => void reload()} />}
       {!chosen && <Empty title="Choose a month" />}
       {!data || !last || !teachers ? (
         loading && <Loading />

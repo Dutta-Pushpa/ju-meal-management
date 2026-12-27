@@ -9,6 +9,7 @@ import {
   Card,
   Field,
   Input,
+  LoadError,
   Loading,
   Modal,
   PageHeader,
@@ -90,7 +91,7 @@ export function RoutinePage({ token, user }: { token: string; user: User }) {
             : 'Who delivers the meals on which day, and the number to call.'
         }
       />
-      {error && <Alert>{error}</Alert>}
+      {error && <LoadError error={error} onRetry={() => void reload()} />}
       {action.error && !editing && <Alert>{action.error}</Alert>}
       {action.success && (
         <Alert tone="success" onClose={() => action.setSuccess('')}>
