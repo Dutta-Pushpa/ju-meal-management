@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { api, asMessage } from '../../api';
-import { count, money } from '../../format';
+import { count, money, takaToMinor } from '../../format';
 import { Icon } from '../../icons';
 import type { Location, MenuItem } from '../../types';
 import {
@@ -136,9 +136,9 @@ export function AdminMenus({ token }: { token: string }) {
     e.preventDefault();
     setError('');
     setSuccess('');
-    const taka = Number(form.priceTaka);
-    if (!Number.isFinite(taka) || taka <= 0) {
-      setError('Enter a price greater than ৳0.00.');
+    const priceMinor = takaToMinor(form.priceTaka);
+    if (!priceMinor) {
+      setError('Enter a price in taka, more than 0 and up to 100,000.');
       return;
     }
     setBusy(true);
@@ -148,7 +148,7 @@ export function AdminMenus({ token }: { token: string }) {
         name: form.name.trim(),
         description: form.description.trim() || null,
         category: form.category.trim() || null,
-        priceMinor: Math.round(taka * 100),
+        priceMinor,
         isAvailable: form.isAvailable,
         ...(editId ? { isActive: form.isActive } : {}),
       };

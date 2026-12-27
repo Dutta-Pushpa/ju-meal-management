@@ -27,9 +27,7 @@ import { presentLogin, presentUser } from '../views/auth.view.js';
 export interface AuthControllerDeps extends AuthDeps {
   db: Database;
   jwtSecret: string;
-  /** Open self-registration, allowed only outside production. */
-  allowSelfRegistration: boolean;
-  /** Admin key for creating ADMIN accounts (may be undefined when not configured). */
+  /** Admin key for anonymous STAFF and ADMIN registration (may be undefined when not configured). */
   adminKey?: string;
 }
 
@@ -47,12 +45,6 @@ function requestMeta(req: Request): {
 export function register(deps: AuthControllerDeps) {
   return async (req: Request, res: Response): Promise<void> => {
     const actor = req.auth;
-
-    // In production, creating accounts is an administrative act. An open
-    // registration endpoint would let anyone create a TEACHER or STAFF account.
-    if (!deps.allowSelfRegistration && !actor) {
-      throw unauthorized('Account creation requires an administrator.');
-    }
 
     const fullName = requireString(readBody(req, 'fullName'), 'fullName', {
       minLength: 1,

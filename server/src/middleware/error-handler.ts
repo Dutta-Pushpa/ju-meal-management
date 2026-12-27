@@ -8,6 +8,8 @@ import type { Logger } from '../utils/logger.js';
 const PG_UNIQUE_VIOLATION = '23505';
 const PG_FOREIGN_KEY_VIOLATION = '23503';
 const PG_CHECK_VIOLATION = '23514';
+/** Text holding a character PostgreSQL cannot store, such as NUL. Only input causes these. */
+const PG_INVALID_CHARACTER = ['22021', '22P05'];
 
 interface PgError extends Error {
   code?: string;
@@ -26,8 +28,8 @@ function isBodyParserError(error: unknown): error is BodyParserError {
     return false;
   }
 
-  const { type } = error as BodyParserError;
-  return typeof type === 'string' && type.startsWith('entity.');
+  const { type, status } = error as BodyParserError;
+  return typeof type === 'string' && status !== undefined && status >= 400 && status < 500;
 }
 
 function isPgError(error: unknown): error is PgError {
@@ -104,14 +106,35 @@ export function errorHandler(logger: Logger) {
     // translated here. Without this it falls through as an unexpected error and
     // a client's typo returns 500 instead of 400.
     if (isBodyParserError(err)) {
-      const tooLarge = err.type === 'entity.too.large';
-
       logger.warn({ ...logContext, type: err.type }, 'request body rejected by the parser');
 
-      res.status(tooLarge ? 413 : 400).json({
+      const status = err.status === 413 || err.status === 415 ? err.status : 400;
+      const messages = {
+        400: 'Request body is not valid JSON.',
+        413: 'Request body is too large.',
+        415: 'The charset or encoding of the request body is not supported.',
+      };
+      res.status(status).json({
+        error: { code: 'VALIDATION_ERROR', message: messages[status] },
+      } satisfies ApiErrorResponse);
+      return;
+    }
+
+    // Express could not decode a path parameter, for example "%E0%A4%A".
+    if (err instanceof URIError) {
+      logger.warn(logContext, 'malformed path');
+      res.status(400).json({
+        error: { code: 'VALIDATION_ERROR', message: 'The address is malformed.' },
+      } satisfies ApiErrorResponse);
+      return;
+    }
+
+    if (isPgError(err) && PG_INVALID_CHARACTER.includes(err.code ?? '')) {
+      logger.warn({ ...logContext, code: err.code }, 'unsupported character');
+      res.status(400).json({
         error: {
           code: 'VALIDATION_ERROR',
-          message: tooLarge ? 'Request body is too large.' : 'Request body is not valid JSON.',
+          message: 'The request contains a character that is not allowed.',
         },
       } satisfies ApiErrorResponse);
       return;

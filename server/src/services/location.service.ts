@@ -51,10 +51,18 @@ export async function createLocation(
   input: CreateLocationInput,
   actorUserId: number,
 ): Promise<LocationRow> {
-  let row: LocationRow;
-
   try {
-    row = await locations.insertLocation(deps.db, input);
+    return await withTransaction(deps.db, async (tx) => {
+      const row = await locations.insertLocation(tx, input);
+      await writeAudit(tx, {
+        actorUserId,
+        action: 'location.created',
+        entityType: 'food_location',
+        entityId: row.id,
+        metadata: { name: row.name },
+      });
+      return row;
+    });
   } catch (error) {
     // Translate only the location-name constraint.
     // Primary-key collisions must not be reported as duplicate names.
@@ -64,16 +72,6 @@ export async function createLocation(
 
     throw error;
   }
-
-  await writeAudit(deps.db, {
-    actorUserId,
-    action: 'location.created',
-    entityType: 'food_location',
-    entityId: row.id,
-    metadata: { name: row.name },
-  });
-
-  return row;
 }
 
 export async function updateLocation(

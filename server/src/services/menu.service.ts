@@ -1,4 +1,4 @@
-import type { Database } from '../db/pool.js';
+import { withTransaction, type Database } from '../db/pool.js';
 import { notFound } from '../utils/errors.js';
 import { writeAudit } from '../models/audit.model.js';
 import * as menu from '../models/menu.model.js';
@@ -20,18 +20,20 @@ export async function createMenuItem(
   input: CreateMenuItemInput,
   actorUserId: number,
 ) {
-  if (!(await findActiveLocationById(db, input.foodLocationId))) {
-    throw notFound('No active location with that id.');
-  }
-  const item = await menu.insertMenuItem(db, input);
-  await writeAudit(db, {
-    actorUserId,
-    action: 'menu_item.created',
-    entityType: 'menu_item',
-    entityId: item.id,
-    metadata: { foodLocationId: item.food_location_id, name: item.name },
+  return withTransaction(db, async (tx) => {
+    if (!(await findActiveLocationById(tx, input.foodLocationId))) {
+      throw notFound('No active location with that id.');
+    }
+    const item = await menu.insertMenuItem(tx, input);
+    await writeAudit(tx, {
+      actorUserId,
+      action: 'menu_item.created',
+      entityType: 'menu_item',
+      entityId: item.id,
+      metadata: { foodLocationId: item.food_location_id, name: item.name },
+    });
+    return item;
   });
-  return item;
 }
 
 export async function updateMenuItem(
@@ -40,41 +42,45 @@ export async function updateMenuItem(
   patch: UpdateMenuItemInput,
   actorUserId: number,
 ) {
-  const existing = await menu.findMenuItemById(db, id);
-  if (!existing) throw notFound('No menu item with that id.');
+  return withTransaction(db, async (tx) => {
+    const existing = await menu.findMenuItemById(tx, id);
+    if (!existing) throw notFound('No menu item with that id.');
 
-  if (
-    patch.foodLocationId !== undefined &&
-    !(await findActiveLocationById(db, patch.foodLocationId))
-  ) {
-    throw notFound('No active location with that id.');
-  }
+    if (
+      patch.foodLocationId !== undefined &&
+      !(await findActiveLocationById(tx, patch.foodLocationId))
+    ) {
+      throw notFound('No active location with that id.');
+    }
 
-  const item = await menu.updateMenuItem(db, id, patch);
-  if (!item) throw notFound('No menu item with that id.');
-  await writeAudit(db, {
-    actorUserId,
-    action: 'menu_item.updated',
-    entityType: 'menu_item',
-    entityId: item.id,
-    metadata: { fields: Object.keys(patch).sort() },
+    const item = await menu.updateMenuItem(tx, id, patch);
+    if (!item) throw notFound('No menu item with that id.');
+    await writeAudit(tx, {
+      actorUserId,
+      action: 'menu_item.updated',
+      entityType: 'menu_item',
+      entityId: item.id,
+      metadata: { fields: Object.keys(patch).sort() },
+    });
+    return item;
   });
-  return item;
 }
 
 export async function deactivateMenuItem(db: Database, id: number, actorUserId: number) {
-  const existing = await menu.findMenuItemById(db, id);
-  if (!existing) throw notFound('No menu item with that id.');
-  if (!existing.is_active) return existing;
+  return withTransaction(db, async (tx) => {
+    const existing = await menu.findMenuItemById(tx, id);
+    if (!existing) throw notFound('No menu item with that id.');
+    if (!existing.is_active) return existing;
 
-  const item = await menu.deactivateMenuItem(db, id);
-  if (!item) throw notFound('No menu item with that id.');
-  await writeAudit(db, {
-    actorUserId,
-    action: 'menu_item.deactivated',
-    entityType: 'menu_item',
-    entityId: item.id,
-    metadata: { name: existing.name },
+    const item = await menu.deactivateMenuItem(tx, id);
+    if (!item) throw notFound('No menu item with that id.');
+    await writeAudit(tx, {
+      actorUserId,
+      action: 'menu_item.deactivated',
+      entityType: 'menu_item',
+      entityId: item.id,
+      metadata: { name: existing.name },
+    });
+    return item;
   });
-  return item;
 }

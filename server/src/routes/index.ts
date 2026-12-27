@@ -21,12 +21,7 @@ import { createDeliveryRouter } from './delivery.routes.js';
  * orchestrators and load balancers can probe it without depending on the API
  * version.
  */
-export function createApiRouter(deps: {
-  db: Database;
-  config: AppConfig;
-  /** Open self-registration is allowed only outside production. */
-  allowSelfRegistration: boolean;
-}): Router {
+export function createApiRouter(deps: { db: Database; config: AppConfig }): Router {
   const router = Router();
 
   router.use('/auth', createAuthRouter(deps));

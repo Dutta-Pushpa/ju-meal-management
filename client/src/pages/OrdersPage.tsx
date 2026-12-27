@@ -1,7 +1,7 @@
-import { useDeferredValue, useState } from 'react';
+import { useState } from 'react';
 import { api, apiAll, apiWithMeta, queryString, todayInDhaka } from '../api';
 import { count, dhakaTime, longDate, money } from '../format';
-import { useAction, useLoad } from '../hooks';
+import { useAction, useLoad, useSettled } from '../hooks';
 import { Icon } from '../icons';
 import type { Location, Money, StaffOrder } from '../types';
 import {
@@ -39,7 +39,7 @@ export function OrdersPage({ token }: { token: string }) {
   const [printing, setPrinting] = useState<StaffOrder[]>();
   const printAction = useAction();
   // Typing a name should not send a request for every letter.
-  const search = useDeferredValue(filters.search.trim());
+  const search = useSettled(filters.search.trim());
   const query = `/staff/orders${queryString({ ...filters, search })}`;
   const validDates = Boolean(filters.from && filters.to && filters.from <= filters.to);
 

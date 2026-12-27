@@ -2,6 +2,8 @@ import type { Request, Response } from 'express';
 import type { Database } from '../db/pool.js';
 import { currentUser } from '../middleware/auth.js';
 import { badRequest } from '../utils/errors.js';
+import { MAX_ENTRY_MINOR } from '../services/budget-admin.service.js';
+import { readPathId } from '../utils/request.js';
 import { requireBoolean, requireInt, requireObject, requireString } from '../utils/validation.js';
 import {
   createMenuItem as createMenuItemService,
@@ -14,7 +16,7 @@ import { listManagedMenuItems as listManagedMenuItemRows } from '../models/menu.
 
 export function getMenu(db: Database) {
   return async (req: Request, res: Response): Promise<void> => {
-    const locationId = requireInt(Number(req.params['id']), 'id', { min: 1 });
+    const locationId = readPathId(req);
     const { location, items } = await getLocationMenu(db, locationId);
     res.status(200).json(presentMenu(location, items));
   };
@@ -37,7 +39,7 @@ export function createMenuItem(db: Database) {
         category: optionalText(body['category'], 'category', CATEGORY_MAX_LENGTH),
         priceMinor: requireInt(body['priceMinor'], 'priceMinor', {
           min: 1,
-          max: Number.MAX_SAFE_INTEGER,
+          max: MAX_ENTRY_MINOR,
         }),
         isAvailable:
           body['isAvailable'] === undefined
@@ -74,7 +76,7 @@ export function updateMenuItem(db: Database) {
     if (has(body, 'priceMinor')) {
       patch.priceMinor = requireInt(body['priceMinor'], 'priceMinor', {
         min: 1,
-        max: Number.MAX_SAFE_INTEGER,
+        max: MAX_ENTRY_MINOR,
       });
     }
     if (has(body, 'isAvailable')) {
@@ -83,7 +85,7 @@ export function updateMenuItem(db: Database) {
     if (has(body, 'isActive')) patch.isActive = requireBoolean(body['isActive'], 'isActive');
     if (Object.keys(patch).length === 0) throw badRequest('Supply at least one field to update.');
 
-    const row = await updateMenuItemService(db, readId(req), patch, actor.id);
+    const row = await updateMenuItemService(db, readPathId(req), patch, actor.id);
     res.status(200).json({ data: presentMenuItem(row) });
   };
 }
@@ -91,17 +93,13 @@ export function updateMenuItem(db: Database) {
 export function deleteMenuItem(db: Database) {
   return async (req: Request, res: Response): Promise<void> => {
     const actor = currentUser(req);
-    const row = await deactivateMenuItemService(db, readId(req), actor.id);
+    const row = await deactivateMenuItemService(db, readPathId(req), actor.id);
     res.status(200).json({ data: presentMenuItem(row) });
   };
 }
 
 function has(body: Record<string, unknown>, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(body, key);
-}
-
-function readId(req: Request): number {
-  return requireInt(Number(req.params['id']), 'id', { min: 1 });
 }
 
 function optionalText(value: unknown, field: string, maxLength: number): string | null {

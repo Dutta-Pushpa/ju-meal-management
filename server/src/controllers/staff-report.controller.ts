@@ -1,7 +1,7 @@
 import type { Request, Response } from 'express';
 import type { Database } from '../db/pool.js';
 import { badRequest } from '../utils/errors.js';
-import { requireInt, requireString } from '../utils/validation.js';
+import { requireInt, requireIsoDate } from '../utils/validation.js';
 import {
   getBudgetReport,
   getDailyReport,
@@ -16,7 +16,7 @@ import { readYearMonth } from './budget-admin.controller.js';
 
 export function dailyReport(db: Database) {
   return async (req: Request, res: Response): Promise<void> => {
-    const date = readBusinessDate(req.query['date']);
+    const date = requireIsoDate(req.query['date'], 'date');
     const result = await getDailyReport(db, date);
     res.status(200).json({ data: presentDailyReport(result) });
   };
@@ -43,16 +43,4 @@ export function monthlyReport(db: Database) {
     const months = await getMonthlyTeacherReport(db, year, month);
     res.status(200).json({ data: presentMonthlyTeacherReport(months) });
   };
-}
-
-function readBusinessDate(value: unknown): string {
-  const date = requireString(value, 'date');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-    throw badRequest('date must be a valid date in YYYY-MM-DD format.');
-  }
-  const parsed = new Date(`${date}T00:00:00.000Z`);
-  if (Number.isNaN(parsed.valueOf()) || parsed.toISOString().slice(0, 10) !== date) {
-    throw badRequest('date must be a valid date in YYYY-MM-DD format.');
-  }
-  return date;
 }

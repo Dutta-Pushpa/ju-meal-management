@@ -2,6 +2,7 @@ import type { Request, Response } from 'express';
 import type { Database } from '../db/pool.js';
 import { currentUser } from '../middleware/auth.js';
 import { badRequest } from '../utils/errors.js';
+import { readPathId } from '../utils/request.js';
 import { requireEnum, requireInt, requireObject, requireString } from '../utils/validation.js';
 import {
   createBudgetRequest,
@@ -79,7 +80,7 @@ export function staffListRequests(db: Database) {
 export function decideRequest(db: Database) {
   return async (req: Request, res: Response): Promise<void> => {
     const actor = currentUser(req);
-    const id = requireInt(Number(req.params['id']), 'id', { min: 1 });
+    const id = readPathId(req);
     const body = requireObject(req.body ?? {}, 'body');
     const decision = requireEnum(body['decision'], 'decision', ['approved', 'rejected'] as const);
     const note =

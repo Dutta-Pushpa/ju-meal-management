@@ -72,12 +72,19 @@ export async function lockTeacher(db: Queryable, teacherId: number): Promise<boo
   return rows.length > 0;
 }
 
+/**
+ * Whether the order deadline of a date has passed.
+ *
+ * `now()` is compared as the moment it is. Turning it into a Dhaka clock time
+ * first would lose its zone, and PostgreSQL would then read that clock time in
+ * the zone of the session, which is UTC on most servers.
+ */
 export async function checkOrderingRules(
   db: Queryable,
   orderDate: string,
 ): Promise<{ closed: boolean }> {
   const { rows } = await db.query<{ closed: boolean }>(
-    `SELECT (now() AT TIME ZONE 'Asia/Dhaka') >=
+    `SELECT now() >=
             (($1::date +
               COALESCE(
                 (SELECT value #>> '{}' FROM app_settings WHERE key = 'order_placement_deadline'), '12:30'
@@ -96,7 +103,7 @@ export async function checkCancellationRules(
   orderDate: string,
 ): Promise<{ closed: boolean }> {
   const { rows } = await db.query<{ closed: boolean }>(
-    `SELECT (now() AT TIME ZONE 'Asia/Dhaka') >=
+    `SELECT now() >=
             (($1::date + COALESCE(
               (SELECT value #>> '{}' FROM app_settings WHERE key = 'order_cancellation_deadline'), '13:00'
             )::time) AT TIME ZONE 'Asia/Dhaka') AS closed`,

@@ -34,6 +34,12 @@ async function main(): Promise<void> {
   const config = configResult.config;
   const logger = createLogger(config);
 
+  if (config.NODE_ENV === 'production' && config.ADMIN_KEY === undefined) {
+    logger.warn(
+      'ADMIN_KEY is missing or still the example. Only a signed-in administrator can create staff accounts.',
+    );
+  }
+
   let db: Database | null = null;
 
   try {

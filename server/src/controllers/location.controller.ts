@@ -1,9 +1,9 @@
 import type { Request, Response } from 'express';
 import type { Database } from '../db/pool.js';
 import { badRequest } from '../utils/errors.js';
+import { readPathId } from '../utils/request.js';
 import {
   requireBoolean,
-  requireInt,
   requireObject,
   requireString,
   ValidationError,
@@ -61,7 +61,7 @@ export function listLocations(deps: LocationControllerDeps) {
 /** GET /api/locations/:id */
 export function getLocation(deps: LocationControllerDeps) {
   return async (req: Request, res: Response): Promise<void> => {
-    const row = await getLocationService(deps, readId(req));
+    const row = await getLocationService(deps, readPathId(req));
     res.status(200).json({ data: presentLocation(row) });
   };
 }
@@ -88,7 +88,7 @@ export function updateLocation(deps: LocationControllerDeps) {
   return async (req: Request, res: Response): Promise<void> => {
     const actor = currentUser(req);
     const body = readBody(req);
-    const id = readId(req);
+    const id = readPathId(req);
 
     // Only fields the client actually sent are applied, so an absent field is
     // left untouched rather than blanked out.
@@ -120,7 +120,7 @@ export function updateLocation(deps: LocationControllerDeps) {
 export function deleteLocation(deps: LocationControllerDeps) {
   return async (req: Request, res: Response): Promise<void> => {
     const actor = currentUser(req);
-    const row = await deactivateLocationService(deps, readId(req), actor.id);
+    const row = await deactivateLocationService(deps, readPathId(req), actor.id);
     res.status(200).json({ data: presentLocation(row) });
   };
 }
@@ -131,11 +131,6 @@ function readBody(req: Request): Record<string, unknown> {
 
 function has(body: Record<string, unknown>, field: string): boolean {
   return Object.prototype.hasOwnProperty.call(body, field);
-}
-
-/** The path id must be a positive integer; anything else is a bad request. */
-function readId(req: Request): number {
-  return requireInt(Number(req.params['id']), 'id', { min: 1 });
 }
 
 /**

@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import type { Permission, Role } from '@ju/shared';
 import { badRequest, conflict, forbidden, unauthorized } from '../utils/errors.js';
 import {
@@ -118,6 +119,12 @@ export function readPhone(value: unknown): string | null {
   return phone;
 }
 
+/** Compare in constant time, so the answer's timing says nothing about the key. */
+function sameSecret(a: string, b: string): boolean {
+  const digest = (text: string) => createHash('sha256').update(text).digest();
+  return timingSafeEqual(digest(a), digest(b));
+}
+
 /**
  * Create a user.
  *
@@ -132,43 +139,51 @@ export async function registerUser(
   assertPasswordAcceptable(input.password);
 
   const email = input.email.trim().toLowerCase();
-  const passwordHash = await hashPassword(input.password, deps.bcryptCost);
 
   // TEACHER and STAFF accounts are never given permissions. Granting them at
   // creation would create an account that could act beyond its role.
   const permissions: Permission[] = [];
 
-  // Anyone may sign up as a teacher where self-registration is open. STAFF and
+  // Anyone may sign up as a teacher. STAFF and
   // ADMIN accounts can see and change other people's data, so they need the
   // shared admin key, unless an existing administrator is creating the account.
   // The key is never echoed back in responses or audit metadata.
   if (input.role !== 'TEACHER' && actor?.role !== 'ADMIN') {
-    if (!input.adminKey || input.adminKey !== deps.adminKey) {
+    if (!input.adminKey || !deps.adminKey || !sameSecret(input.adminKey, deps.adminKey)) {
       throw forbidden('The admin key is incorrect or missing.');
     }
   }
 
-  try {
-    const user = await users.insertUser(deps.db, {
-      fullName: input.fullName.trim(),
-      email,
-      passwordHash,
-      role: input.role,
-      designation: input.designation ?? null,
-      phone: input.phone ?? null,
-      permissions,
-      // Somebody else knows this password, so it is only good for signing in once.
-      mustChangePassword: actor !== undefined,
-    });
+  const passwordHash = await hashPassword(input.password, deps.bcryptCost);
 
-    await writeAudit(deps.db, {
-      actorUserId: actor?.id,
-      action: 'user.created',
-      entityType: 'user',
-      entityId: user.id,
-      // No password, no hash, no admin key. The metadata column is readable by
-      // anyone with audit access, so it must never hold a credential or secret.
-      metadata: { email: user.email, role: user.role, viaSelfRegistration: actor === undefined },
+  try {
+    const user = await withTransaction(deps.db, async (tx) => {
+      const created = await users.insertUser(tx, {
+        fullName: input.fullName.trim(),
+        email,
+        passwordHash,
+        role: input.role,
+        designation: input.designation ?? null,
+        phone: input.phone ?? null,
+        permissions,
+        // Somebody else knows this password, so it is only good for signing in once.
+        mustChangePassword: actor !== undefined,
+      });
+
+      await writeAudit(tx, {
+        actorUserId: actor?.id,
+        action: 'user.created',
+        entityType: 'user',
+        entityId: created.id,
+        // No password, no hash, no admin key. The metadata column is readable by
+        // anyone with audit access, so it must never hold a credential or secret.
+        metadata: {
+          email: created.email,
+          role: created.role,
+          viaSelfRegistration: actor === undefined,
+        },
+      });
+      return created;
     });
 
     return toAuthUser(user);
@@ -228,7 +243,7 @@ export async function login(
   // setting. This is what makes raising BCRYPT_COST safe for existing accounts.
   if (needsRehash(user.password_hash, deps.bcryptCost)) {
     const upgraded = await hashPassword(input.password, deps.bcryptCost);
-    await users.updatePasswordHash(deps.db, user.id, upgraded);
+    await users.updatePasswordHash(deps.db, user.id, upgraded, user.password_hash);
   }
 
   const { token, sessionId } = await startSession(deps, deps.db, user, meta);

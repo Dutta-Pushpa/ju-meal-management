@@ -611,7 +611,7 @@ function jwtDecode(token: string): {
 }
 
 describe('POST /api/auth/register in production', () => {
-  it('is admin-only when self-registration is off', async () => {
+  it('needs no access token, but staff and admin need the admin key', async () => {
     const { hashPassword } = await import('../../src/utils/password.js');
     await query(
       `INSERT INTO users (full_name, email, password_hash, role, permissions)
@@ -620,7 +620,7 @@ describe('POST /api/auth/register in production', () => {
       [await hashPassword('RegistrationPass123!', TEST_BCRYPT_COST)],
     );
     const productionApp = createApp({
-      config: { ...config, NODE_ENV: 'production' },
+      config: { ...config, NODE_ENV: 'production', ADMIN_KEY: 'production-test-key' },
       logger: silentLogger,
       db,
     });
@@ -630,7 +630,24 @@ describe('POST /api/auth/register in production', () => {
       password: 'NewPassword123!',
       role: 'TEACHER',
     });
-    expect(anonymous.status).toBe(401);
+    expect(anonymous.status).toBe(201);
+    expect(anonymous.body.data.role).toBe('TEACHER');
+
+    for (const role of ['STAFF', 'ADMIN']) {
+      const body = {
+        fullName: 'Anonymous',
+        email: `anon-${role.toLowerCase()}@juniv.edu`,
+        password: 'NewPassword123!',
+        role,
+      };
+      const withoutKey = await request(productionApp).post('/api/auth/register').send(body);
+      expect(withoutKey.status).toBe(403);
+      const withKey = await request(productionApp)
+        .post('/api/auth/register')
+        .send({ ...body, adminKey: 'production-test-key' });
+      expect(withKey.status).toBe(201);
+      expect(withKey.body.data.role).toBe(role);
+    }
 
     const staffLogin = await request(productionApp).post('/api/auth/login').send({
       email: 'registration-staff@juniv.edu',

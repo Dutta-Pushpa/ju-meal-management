@@ -12,14 +12,12 @@ and track collection and delivery.
 > **সংক্ষিপ্ত:** জাহান্গিরনগর বিশ্ববিদ্যালয়ের সিএসই বিভাগের শিক্ষকদের জন্য খাবার
 > অর্ডার ও সংগ্রহ ব্যবস্থাপনার ওয়েব সিস্টেম।
 
-> **Status: development MVP.** The repository includes the Express API, PostgreSQL
-> schema/migrations/seed data, authentication and role guards,
-> teacher ordering and budget workflows, staff operations/reporting, admin APIs,
-> integration tests, and a React + Vite + TypeScript frontend wired to the API.
-> The frontend still needs a full dependency install, end-to-end browser testing,
-> and deployment hardening before production use. The database is PostgreSQL 16;
-> it has intentionally not been replaced with MongoDB because the existing
-> backend, SQL migrations, transactions, and tests depend on PostgreSQL.
+> **Status: in use, under development.** A push to `main` is tested and deployed
+> automatically, see [docs/deployment.md](docs/deployment.md). The last audit, what
+> it repaired and what is still open are in
+> [docs/CODEBASE_AUDIT.md](docs/CODEBASE_AUDIT.md),
+> [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) and
+> [docs/TESTING_REPORT.md](docs/TESTING_REPORT.md).
 
 > ### Data notice
 >
@@ -69,25 +67,24 @@ and track collection and delivery.
 
 ## Tech stack
 
-| Layer        | Choice                                             |
-| ------------ | -------------------------------------------------- |
-| Language     | TypeScript (strict)                                |
-| Backend      | Node.js 22 LTS, Express 5                          |
-| Database     | PostgreSQL 16, run with Docker Compose             |
-| Data access  | `node-postgres` with hand-written SQL              |
-| Migrations   | Custom runner over `node-postgres`                 |
-| Validation   | Hand-written, `server/src/utils/validation.ts`     |
-| Auth         | JWT (HS256) Bearer tokens, bcrypt password hashing |
-| Tests        | Vitest, Supertest                                  |
-| API testing  | Postman collection with Newman                     |
-| Load testing | Apache JMeter                                      |
-| CI           | GitHub Actions                                     |
-| Frontend     | React, Vite, TypeScript                            |
+| Layer       | Choice                                             |
+| ----------- | -------------------------------------------------- |
+| Language    | TypeScript (strict)                                |
+| Backend     | Node.js 22 LTS, Express 5                          |
+| Database    | PostgreSQL 16, run with Docker Compose             |
+| Data access | `node-postgres` with hand-written SQL              |
+| Migrations  | Custom runner over `node-postgres`                 |
+| Validation  | Hand-written, `server/src/utils/validation.ts`     |
+| Auth        | JWT (HS256) Bearer tokens, bcrypt password hashing |
+| Tests       | Vitest, Supertest                                  |
+| API testing | Postman collection with Newman                     |
+| CI          | GitHub Actions                                     |
+| Frontend    | React, Vite, TypeScript                            |
 
 ## Quick start
 
 **Prerequisites** — Node.js 22.12+ (22.16 LTS recommended), npm 10+, Docker with
-Compose. Java 17+ is needed only for the JMeter load test.
+Compose.
 
 ```bash
 docker compose up -d db      # start PostgreSQL
@@ -100,7 +97,7 @@ password as `POSTGRES_PASSWORD`):
 
 ```dotenv
 DATABASE_URL=postgresql://ju_meal:ju_meal_dev_password@localhost:5432/ju_meal
-DATABASE_ADMIN_URL=postgresql://ju_meal:ju_meal_dev_password@localhost:5432/postgres
+DATABASE_ADMIN_URL=postgresql://ju_meal:ju_meal_dev_password@localhost:5432/ju_meal
 DB_SSL=false
 JWT_SECRET=replace-this-with-a-long-random-string-at-least-32-chars
 ```
@@ -151,15 +148,13 @@ server/              Backend — Express, TypeScript
     services/        business rules, transaction boundaries
     models/          SQL and persistence
     views/           JSON response presenters
+  tests/             Vitest + Supertest suites
 client/              Frontend — React, Vite, TypeScript
 shared/              Types used by both
 db/
   migrations/        numbered SQL migrations
   seeds/             fictional seed data
 postman/             API collection and environments
-tests/
-  integration/       Vitest + Supertest suites
-  load/              JMeter test plans
 docs/                project documentation
 docker-compose.yml   PostgreSQL service
 ```

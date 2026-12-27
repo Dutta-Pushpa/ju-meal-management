@@ -28,6 +28,9 @@ export type LogLevel = (typeof LOG_LEVELS)[number];
 
 const EXAMPLE_SECRET = 'replace-this-with-a-long-random-string-at-least-32-chars';
 
+/** Public in the repository, so worth nothing as a key. */
+const EXAMPLE_ADMIN_KEY = 'replace-with-a-secret-admin-key';
+
 export interface AppConfig {
   ADMIN_KEY?: string;
 
@@ -141,7 +144,11 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): LoadConfigR
 
   const LOG_LEVEL = collect(issues, () => readEnum(source, 'LOG_LEVEL', LOG_LEVELS, 'info'));
   const LOG_PRETTY = collect(issues, () => readBoolean(source, 'LOG_PRETTY', true));
-  const ADMIN_KEY = collect(issues, () => readOptionalString(source, 'ADMIN_KEY'));
+  const givenKey = collect(issues, () => readOptionalString(source, 'ADMIN_KEY'));
+  // Ignored rather than refused: a site that is already online with this mistake
+  // stays online, and only registration with the key stops working.
+  const ADMIN_KEY =
+    NODE_ENV === 'production' && givenKey?.trim() === EXAMPLE_ADMIN_KEY ? undefined : givenKey;
 
   if (NODE_ENV === 'production') {
     if (JWT_SECRET === EXAMPLE_SECRET) {

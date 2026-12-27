@@ -2,9 +2,11 @@ import type { Request, Response } from 'express';
 import type { Database } from '../db/pool.js';
 import { currentUser } from '../middleware/auth.js';
 import { badRequest } from '../utils/errors.js';
+import { MAX_ENTRY_MINOR } from '../services/budget-admin.service.js';
 import {
   requireEnum,
   requireInt,
+  requireIsoDate,
   requireObject,
   requireString,
   ValidationError,
@@ -51,12 +53,12 @@ export function createOrder(deps: { db: Database }) {
       alternativeUnitPriceMinor = requireInt(
         body['alternativeUnitPriceMinor'],
         'alternativeUnitPriceMinor',
-        { min: 1 },
+        { min: 1, max: MAX_ENTRY_MINOR },
       );
     }
     const result = await placeOrder(deps.db, {
       teacherId: actor.id,
-      orderDate: requireBusinessDate(body['orderDate'], 'orderDate'),
+      orderDate: requireIsoDate(body['orderDate'], 'orderDate'),
       idempotencyKey: requireString(body['idempotencyKey'], 'idempotencyKey', { maxLength: 200 }),
       items,
       alternativeItemName,
@@ -135,18 +137,6 @@ export function cancelOrder(deps: { db: Database }) {
   };
 }
 
-function requireBusinessDate(value: unknown, field: string): string {
-  const date = requireString(value, field);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-    throw badRequest(`${field} must be a valid date in YYYY-MM-DD format.`);
-  }
-  const parsed = new Date(`${date}T00:00:00.000Z`);
-  if (Number.isNaN(parsed.valueOf()) || parsed.toISOString().slice(0, 10) !== date) {
-    throw badRequest(`${field} must be a valid date in YYYY-MM-DD format.`);
-  }
-  return date;
-}
-
 function optionalNotes(value: unknown, field: string): string | null {
   if (value === undefined || value === null) return null;
   if (typeof value !== 'string') {
@@ -174,7 +164,7 @@ function readId(req: Request): number {
 function readDateQuery(req: Request, key: string): string | undefined {
   const value = req.query[key];
   if (value === undefined) return undefined;
-  return requireBusinessDate(value, key);
+  return requireIsoDate(value, key);
 }
 
 function readStatusQuery(

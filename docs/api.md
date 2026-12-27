@@ -98,6 +98,7 @@ never included.
 | `LOCATION_ALREADY_EXISTS`      | 409    | A location with that name already exists                              |
 | `LOCATION_HAS_ACTIVE_ORDERS`   | 409    | The location has undelivered orders for today or later                |
 | `DUPLICATE_ALLOCATION`         | 409    | The teacher already has an allocation for this calendar month         |
+| `DUPLICATE_VALUE`              | 409    | Another record already uses a value that must be unique               |
 | `REQUEST_ALREADY_PENDING`      | 409    | The teacher already has a request of this type waiting for a decision |
 | `BUDGET_PERIOD_ALREADY_EXISTS` | 409    | The period name is already used or its dates overlap another period   |
 | `ORDERING_CLOSED`              | 422    | The cutoff for this date has passed                                   |
@@ -119,9 +120,12 @@ teachers' records.
 Creates a user. One email address belongs to one account, and one account has
 one role.
 
-**Auth:** an `ADMIN` token creates any account. Outside production a visitor may
-also register: a `TEACHER` freely, `STAFF` and `ADMIN` only with `adminKey`
-matching the server's `ADMIN_KEY`. In production only an `ADMIN` may call this.
+**Auth:** no token is needed. A visitor registers as a `TEACHER` freely, and as
+`STAFF` or `ADMIN` only with `adminKey` matching the server's `ADMIN_KEY`. A
+signed-in `ADMIN` creates any account without the key.
+
+Without a token, one address may register 100 accounts per rate-limit window.
+Wrong admin keys are limited like failed sign-ins. Both answer `429`.
 
 An account an administrator creates starts with `mustChangePassword: true`: until
 the person replaces the password, every other endpoint answers
@@ -199,7 +203,8 @@ Request:
 
 `401 UNAUTHORIZED` with a deliberately vague message when the email or password
 is wrong. The endpoint does not reveal which one, to prevent account
-enumeration. Rate limited per IP and per email.
+enumeration. Failed attempts are rate limited per IP and email, and, ten times
+as generously, per IP over all emails.
 
 ### `POST /api/auth/logout`
 
@@ -912,6 +917,8 @@ Creates a menu item for an active location. `isAvailable` defaults to `true`.
 ### `PATCH /api/staff/menu-items/:id`
 
 **Auth:** `STAFF` or `ADMIN`.
+
+`priceMinor` is 1 to 10,000,000 (৳100,000).
 
 Partial update. Supports `foodLocationId`, `name`, `description`, `category`,
 `priceMinor`, `isAvailable`, and `isActive`. Setting `isActive` to `false` is

@@ -365,6 +365,8 @@ export function requireIsoDate(value: unknown, field: string): string {
   const parsed = new Date(`${text}T00:00:00.000Z`);
   if (
     !/^\d{4}-\d{2}-\d{2}$/.test(text) ||
+    // PostgreSQL has no year 0.
+    text.startsWith('0000') ||
     Number.isNaN(parsed.valueOf()) ||
     parsed.toISOString().slice(0, 10) !== text
   ) {

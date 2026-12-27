@@ -143,8 +143,14 @@ export async function updatePasswordHash(
   db: Queryable,
   userId: number,
   passwordHash: string,
+  /** The hash that was checked. If it has changed since, the newer password wins. */
+  checkedHash: string,
 ): Promise<void> {
-  await db.query('UPDATE users SET password_hash = $2 WHERE id = $1', [userId, passwordHash]);
+  await db.query('UPDATE users SET password_hash = $2 WHERE id = $1 AND password_hash = $3', [
+    userId,
+    passwordHash,
+    checkedHash,
+  ]);
 }
 
 /**

@@ -414,6 +414,8 @@ function AuthScreen({
         setPassword('');
         setConfirmPassword('');
         setAdminKey('');
+        // The account can only sign in with the role it has.
+        setLoginRole(role);
         onModeChange('login');
       } else {
         await onLogin(email.trim(), password, loginRole);

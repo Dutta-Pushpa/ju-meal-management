@@ -67,11 +67,7 @@ export function createApp(deps: AppDeps): Express {
     }),
   );
 
-  // A small body limit is enough for this API. Anything larger is a mistake or
-  // an attack, and rejecting early is cheaper than parsing it.
-  app.use(express.json({ limit: '100kb' }));
-  app.use(express.urlencoded({ extended: false, limit: '100kb' }));
-
+  // Before the body is read, so a body that is refused is logged and limited too.
   app.use(requestContext(logger));
 
   app.use(
@@ -89,19 +85,19 @@ export function createApp(deps: AppDeps): Express {
     }),
   );
 
+  // A small body limit is enough for this API. Anything larger is a mistake or
+  // an attack, and rejecting early is cheaper than parsing it.
+  app.use(express.json({ limit: '100kb' }));
+  app.use(express.urlencoded({ extended: false, limit: '100kb' }));
+
   // Health lives at the root, outside the versioned API, so that orchestrators
   // and load balancers can probe it without depending on the API version.
   app.get('/health', healthHandler({ ...deps, db: deps.db }));
 
-  // Self-registration is a convenience for local development and for the Postman
-  // collection. In production every account must be created by an administrator,
-  // so an open endpoint would let anyone mint a TEACHER account.
-  const allowSelfRegistration = config.NODE_ENV !== 'production';
-
   // Without a database there are no endpoints to serve. Health still answers and
   // reports the reason, and every other path falls through to the 404 handler.
   if (deps.db !== null) {
-    app.use('/api', createApiRouter({ db: deps.db, config, allowSelfRegistration }));
+    app.use('/api', createApiRouter({ db: deps.db, config }));
   }
 
   app.use(routeNotFound());
