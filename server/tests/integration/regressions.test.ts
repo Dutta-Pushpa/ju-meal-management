@@ -292,23 +292,29 @@ describe('sign-in rate limit', () => {
 
 describe('registration', () => {
   it('stores the designation it is given', async () => {
-    const response = await request(app).post('/api/auth/register').send({
-      fullName: 'Designated Teacher',
-      email: 'designated@example.test',
-      password: PASSWORD,
-      designation: '  Associate Professor ',
-    });
+    const response = await request(app)
+      .post('/api/auth/register')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        fullName: 'Designated Teacher',
+        email: 'designated@example.test',
+        password: PASSWORD,
+        designation: '  Associate Professor ',
+      });
     expect(response.status).toBe(201);
     expect(response.body.data.designation).toBe('Associate Professor');
   });
 
   it('rejects a designation that is not text', async () => {
-    const response = await request(app).post('/api/auth/register').send({
-      fullName: 'Bad Designation',
-      email: 'bad-designation@example.test',
-      password: PASSWORD,
-      designation: 42,
-    });
+    const response = await request(app)
+      .post('/api/auth/register')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        fullName: 'Bad Designation',
+        email: 'bad-designation@example.test',
+        password: PASSWORD,
+        designation: 42,
+      });
     expect(response.status).toBe(400);
   });
 

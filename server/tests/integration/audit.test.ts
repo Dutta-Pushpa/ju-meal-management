@@ -212,7 +212,7 @@ it('D-02: a dish costs at most 100,000 taka', async () => {
 });
 
 describe('S-01: the admin key cannot be guessed', () => {
-  it('stops wrong keys without stopping teachers or an administrator', async () => {
+  it('stops wrong keys without stopping a signed-in administrator', async () => {
     const own = new TestApi();
     try {
       const register = (as: Account | null, name: string, extra: object) =>
@@ -229,11 +229,11 @@ describe('S-01: the admin key cannot be guessed', () => {
         });
         expect(wrong.status).toBe(403);
       }
-      const blocked = await register(null, 'guess-last', { role: 'STAFF', adminKey: 'k' });
+      const blocked = await register(null, 'guess-last', { role: 'ADMIN', adminKey: 'k' });
       expect(blocked.status).toBe(429);
       expect(blocked.body.error.code).toBe('RATE_LIMITED');
 
-      expect((await register(null, 'late-teacher', { role: 'TEACHER' })).status).toBe(201);
+      expect((await register(admin, 'late-teacher', { role: 'TEACHER' })).status).toBe(201);
       expect((await register(admin, 'late-staff', { role: 'STAFF' })).status).toBe(201);
     } finally {
       await own.db.end();

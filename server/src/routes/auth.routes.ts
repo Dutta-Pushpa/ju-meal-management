@@ -79,21 +79,18 @@ export function createAuthRouter(deps: { db: Database; config: AppConfig }): Rou
     message: tooMany('Too many sign-in attempts. Please wait before trying again.'),
   });
 
-  /** Stops the admin key being guessed. Teachers and administrators never use it. */
+  /** Stops the admin key being guessed. Signed-in administrators never use it. */
   const adminKeyLimiter = rateLimit({
     ...perAddress,
     limit: deps.config.LOGIN_RATE_LIMIT_MAX_ATTEMPTS,
-    skip: (req) => {
-      const role = (req.body as { role?: unknown } | undefined)?.role;
-      return req.auth !== undefined || (role !== 'STAFF' && role !== 'ADMIN');
-    },
+    skip: (req) => req.auth !== undefined,
     skipSuccessfulRequests: true,
     // Only a wrong key counts, not a form that was filled in wrongly.
     requestWasSuccessful: (_req, res) => res.statusCode !== 403,
     message: tooMany('Too many attempts with a wrong admin key. Please wait.'),
   });
 
-  /** Stops accounts being created in bulk; enough for a department signing up together. */
+  /** Stops accounts being created in bulk. */
   const registerLimiter = rateLimit({
     ...perAddress,
     limit: REGISTRATIONS_PER_WINDOW,
@@ -117,9 +114,8 @@ export function createAuthRouter(deps: { db: Database; config: AppConfig }): Rou
     } satisfies ApiErrorResponse,
   });
 
-  // Registration needs no token. One is still read when supplied, so a signed-in
-  // administrator can create any account from the user panel without the shared
-  // admin key. Anonymous STAFF and ADMIN registration needs that key.
+  // A signed-in administrator creates any account from the user panel. Without a
+  // token, only an ADMIN account can be registered, and it needs the admin key.
   router.post(
     '/register',
     optionalAuth(auth),

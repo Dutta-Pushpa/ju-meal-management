@@ -87,7 +87,33 @@
       "name": "01 Registration",
       "item": [
         {
-          "name": "Register a new teacher",
+          "name": "Sign in as admin",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "const d = pm.response.json().data;",
+                  "pm.test('the role is ADMIN', () => pm.expect(d.user.role).to.eql('ADMIN'));",
+                  "pm.environment.set('adminToken', String(d.accessToken));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"email\":\"{{adminEmail}}\",\"password\":\"{{adminPassword}}\"}"
+            },
+            "url": "{{baseUrl}}/api/auth/login"
+          }
+        },
+        {
+          "name": "Create a teacher as admin",
           "event": [
             {
               "listen": "test",
@@ -104,10 +130,13 @@
           ],
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
             "body": {
               "mode": "raw",
-              "raw": "{\"fullName\":\"Newman {{runId}}\",\"email\":\"newman-{{runId}}@example.edu\",\"password\":\"NewmanPass123!\",\"role\":\"TEACHER\"}"
+              "raw": "{\"fullName\":\"Newman {{runId}}\",\"email\":\"newman-{{runId}}@example.edu\",\"password\":\"Temporary123!\",\"role\":\"TEACHER\"}"
             },
             "url": "{{baseUrl}}/api/auth/register"
           }
@@ -128,7 +157,10 @@
           ],
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
             "body": {
               "mode": "raw",
               "raw": "{\"fullName\":\"Newman\",\"email\":\"newman-{{runId}}@example.edu\",\"password\":\"NewmanPass123!\",\"role\":\"TEACHER\"}"
@@ -152,7 +184,10 @@
           ],
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
             "body": {
               "mode": "raw",
               "raw": "{\"fullName\":\"Newman\",\"email\":\"not-an-email\",\"password\":\"NewmanPass123!\"}"
@@ -176,7 +211,10 @@
           ],
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
             "body": {
               "mode": "raw",
               "raw": "{\"fullName\":\"Newman\",\"email\":\"short-{{runId}}@example.edu\",\"password\":\"short\"}"
@@ -207,24 +245,17 @@
             },
             "url": "{{baseUrl}}/api/auth/register"
           }
-        }
-      ]
-    },
-    {
-      "name": "02 Sign in",
-      "item": [
+        },
         {
-          "name": "Sign in as admin",
+          "name": "A visitor cannot create a teacher",
           "event": [
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
-                  "const d = pm.response.json().data;",
-                  "pm.test('the role is ADMIN', () => pm.expect(d.user.role).to.eql('ADMIN'));",
-                  "pm.environment.set('adminToken', String(d.accessToken));"
+                  "pm.test('status is 403', () => pm.response.to.have.status(403));",
+                  "pm.test('error code is FORBIDDEN', () => pm.expect(pm.response.json().error.code).to.eql('FORBIDDEN'));"
                 ]
               }
             }
@@ -234,11 +265,16 @@
             "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": {
               "mode": "raw",
-              "raw": "{\"email\":\"{{adminEmail}}\",\"password\":\"{{adminPassword}}\"}"
+              "raw": "{\"fullName\":\"Newman\",\"email\":\"visitor-{{runId}}@example.edu\",\"password\":\"NewmanPass123!\",\"role\":\"TEACHER\"}"
             },
-            "url": "{{baseUrl}}/api/auth/login"
+            "url": "{{baseUrl}}/api/auth/register"
           }
-        },
+        }
+      ]
+    },
+    {
+      "name": "02 Sign in",
+      "item": [
         {
           "name": "Sign in as staff",
           "event": [
@@ -266,7 +302,7 @@
           }
         },
         {
-          "name": "Sign in as the new teacher",
+          "name": "Sign in with the temporary password",
           "event": [
             {
               "listen": "test",
@@ -276,6 +312,31 @@
                   "pm.test('status is 200', () => pm.response.to.have.status(200));",
                   "const d = pm.response.json().data;",
                   "pm.test('it is the account just registered', () => pm.expect(String(d.user.id)).to.eql(pm.environment.get('newUserId')));",
+                  "pm.environment.set('newUserToken', String(d.accessToken));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"email\":\"newman-{{runId}}@example.edu\",\"password\":\"Temporary123!\"}"
+            },
+            "url": "{{baseUrl}}/api/auth/login"
+          }
+        },
+        {
+          "name": "The new teacher chooses a password",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "const d = pm.response.json().data;",
                   "pm.environment.set('newUserToken', String(d.accessToken));",
                   "// The same token with the role changed to ADMIN and the old signature, used further down.",
                   "const [head, claims, signature] = d.accessToken.split('.');",
@@ -287,12 +348,15 @@
           ],
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{newUserToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
             "body": {
               "mode": "raw",
-              "raw": "{\"email\":\"newman-{{runId}}@example.edu\",\"password\":\"NewmanPass123!\"}"
+              "raw": "{\"currentPassword\":\"Temporary123!\",\"newPassword\":\"NewmanPass123!\"}"
             },
-            "url": "{{baseUrl}}/api/auth/login"
+            "url": "{{baseUrl}}/api/auth/password"
           }
         },
         {
@@ -358,7 +422,11 @@
               }
             }
           ],
-          "request": { "method": "GET", "header": [], "url": "{{baseUrl}}/api/auth/me" }
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/auth/me"
+          }
         },
         {
           "name": "An invalid token is refused",

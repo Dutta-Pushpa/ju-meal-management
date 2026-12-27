@@ -27,7 +27,7 @@ import { presentLogin, presentUser } from '../views/auth.view.js';
 export interface AuthControllerDeps extends AuthDeps {
   db: Database;
   jwtSecret: string;
-  /** Admin key for anonymous STAFF and ADMIN registration (may be undefined when not configured). */
+  /** Admin key for anonymous ADMIN registration (may be undefined when not configured). */
   adminKey?: string;
 }
 
@@ -63,7 +63,7 @@ export function register(deps: AuthControllerDeps) {
     const adminKey = typeof adminKeyInput === 'string' ? adminKeyInput : null;
 
     // Creating accounts for other people is the administrator's job. The service
-    // checks the admin key for anonymous STAFF and ADMIN registrations.
+    // refuses anonymous callers, except an administrator with the admin key.
     if (actor && actor.role !== 'ADMIN') {
       throw forbidden('Only an administrator may create accounts.');
     }

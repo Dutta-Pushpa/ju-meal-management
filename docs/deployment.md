@@ -49,7 +49,7 @@ CORS_ORIGIN=http://20.255.50.193
 DATABASE_URL=...          # pooled Neon address (host contains -pooler)
 DATABASE_ADMIN_URL=...    # direct Neon address, used by migrations
 JWT_SECRET=...            # openssl rand -hex 32
-ADMIN_KEY=...             # needed to register as staff or admin; openssl rand -hex 32
+ADMIN_KEY=...             # needed to register as an administrator; openssl rand -hex 32
 ```
 
 Write values without quotes. `.env` holds what is not secret:

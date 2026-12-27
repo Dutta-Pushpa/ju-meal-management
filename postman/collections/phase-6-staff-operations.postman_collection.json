@@ -139,7 +139,7 @@
           }
         },
         {
-          "name": "Register a new teacher",
+          "name": "Create a teacher as admin",
           "event": [
             {
               "listen": "test",
@@ -156,10 +156,13 @@
           ],
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
             "body": {
               "mode": "raw",
-              "raw": "{\"fullName\":\"Newman {{runId}}\",\"email\":\"newman-{{runId}}@example.edu\",\"password\":\"NewmanPass123!\",\"role\":\"TEACHER\"}"
+              "raw": "{\"fullName\":\"Newman {{runId}}\",\"email\":\"newman-{{runId}}@example.edu\",\"password\":\"Temporary123!\",\"role\":\"TEACHER\"}"
             },
             "url": "{{baseUrl}}/api/auth/register"
           }
@@ -185,9 +188,37 @@
             "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": {
               "mode": "raw",
-              "raw": "{\"email\":\"newman-{{runId}}@example.edu\",\"password\":\"NewmanPass123!\"}"
+              "raw": "{\"email\":\"newman-{{runId}}@example.edu\",\"password\":\"Temporary123!\"}"
             },
             "url": "{{baseUrl}}/api/auth/login"
+          }
+        },
+        {
+          "name": "The new teacher chooses a password",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "const d = pm.response.json().data;",
+                  "pm.environment.set('newUserToken', String(d.accessToken));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{newUserToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"currentPassword\":\"Temporary123!\",\"newPassword\":\"NewmanPass123!\"}"
+            },
+            "url": "{{baseUrl}}/api/auth/password"
           }
         },
         {
@@ -210,7 +241,10 @@
               { "key": "Authorization", "value": "Bearer {{adminToken}}" },
               { "key": "Content-Type", "value": "application/json" }
             ],
-            "body": { "mode": "raw", "raw": "{\"name\":\"Newman {{runId}}\"}" },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\":\"Newman {{runId}}\"}"
+            },
             "url": "{{baseUrl}}/api/locations"
           }
         },
@@ -389,7 +423,10 @@
               { "key": "Authorization", "value": "Bearer {{staffToken}}" },
               { "key": "Content-Type", "value": "application/json" }
             ],
-            "body": { "mode": "raw", "raw": "{\"status\":\"DELIVERED\"}" },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"status\":\"DELIVERED\"}"
+            },
             "url": "{{baseUrl}}/api/staff/orders/{{orderId}}/status"
           }
         },
@@ -410,7 +447,10 @@
               { "key": "Authorization", "value": "Bearer {{staffToken}}" },
               { "key": "Content-Type", "value": "application/json" }
             ],
-            "body": { "mode": "raw", "raw": "{\"status\":\"COLLECTED\"}" },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"status\":\"COLLECTED\"}"
+            },
             "url": "{{baseUrl}}/api/staff/orders/{{orderId}}/status"
           }
         },
@@ -572,7 +612,10 @@
               { "key": "Authorization", "value": "Bearer {{adminToken}}" },
               { "key": "Content-Type", "value": "application/json" }
             ],
-            "body": { "mode": "raw", "raw": "{\"value\":\"10:15\"}" },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"value\":\"10:15\"}"
+            },
             "url": "{{baseUrl}}/api/staff/settings/order_placement_deadline"
           }
         },
@@ -596,7 +639,10 @@
               { "key": "Authorization", "value": "Bearer {{adminToken}}" },
               { "key": "Content-Type", "value": "application/json" }
             ],
-            "body": { "mode": "raw", "raw": "{\"value\":\"25:00\"}" },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"value\":\"25:00\"}"
+            },
             "url": "{{baseUrl}}/api/staff/settings/order_placement_deadline"
           }
         },
@@ -620,7 +666,10 @@
               { "key": "Authorization", "value": "Bearer {{staffToken}}" },
               { "key": "Content-Type", "value": "application/json" }
             ],
-            "body": { "mode": "raw", "raw": "{\"value\":\"11:11\"}" },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"value\":\"11:11\"}"
+            },
             "url": "{{baseUrl}}/api/staff/settings/order_placement_deadline"
           }
         },
@@ -661,7 +710,10 @@
               { "key": "Authorization", "value": "Bearer {{adminToken}}" },
               { "key": "Content-Type", "value": "application/json" }
             ],
-            "body": { "mode": "raw", "raw": "{\"value\":\"{{savedDeadline}}\"}" },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"value\":\"{{savedDeadline}}\"}"
+            },
             "url": "{{baseUrl}}/api/staff/settings/order_placement_deadline"
           }
         },
@@ -778,7 +830,10 @@
               { "key": "Authorization", "value": "Bearer {{adminToken}}" },
               { "key": "Content-Type", "value": "application/json" }
             ],
-            "body": { "mode": "raw", "raw": "{\"fullName\":\"Newman Renamed\"}" },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"fullName\":\"Newman Renamed\"}"
+            },
             "url": "{{baseUrl}}/api/staff/users/{{createdStaffId}}"
           }
         },
@@ -802,7 +857,10 @@
               { "key": "Authorization", "value": "Bearer {{staffToken}}" },
               { "key": "Content-Type", "value": "application/json" }
             ],
-            "body": { "mode": "raw", "raw": "{\"fullName\":\"Not allowed\"}" },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"fullName\":\"Not allowed\"}"
+            },
             "url": "{{baseUrl}}/api/staff/users/{{createdStaffId}}"
           }
         },
@@ -920,7 +978,10 @@
               { "key": "Authorization", "value": "Bearer {{staffToken}}" },
               { "key": "Content-Type", "value": "application/json" }
             ],
-            "body": { "mode": "raw", "raw": "{\"week\":[{\"weekday\":0,\"staffId\":null}]}" },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"week\":[{\"weekday\":0,\"staffId\":null}]}"
+            },
             "url": "{{baseUrl}}/api/delivery/routine"
           }
         },
@@ -941,7 +1002,10 @@
               { "key": "Authorization", "value": "Bearer {{adminToken}}" },
               { "key": "Content-Type", "value": "application/json" }
             ],
-            "body": { "mode": "raw", "raw": "{\"week\":{{savedWeek}}}" },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"week\":{{savedWeek}}}"
+            },
             "url": "{{baseUrl}}/api/delivery/routine"
           }
         }
@@ -1001,7 +1065,10 @@
               { "key": "Authorization", "value": "Bearer {{adminToken}}" },
               { "key": "Content-Type", "value": "application/json" }
             ],
-            "body": { "mode": "raw", "raw": "{\"isActive\":false}" },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"isActive\":false}"
+            },
             "url": "{{baseUrl}}/api/staff/users/{{newUserId}}"
           }
         },

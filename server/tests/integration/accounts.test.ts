@@ -45,7 +45,11 @@ describe('one email, one account', () => {
   });
 
   it('does not reveal the holder to somebody who is not signed in', async () => {
-    const response = await register(null, { email: 'staff@acc.test' });
+    const response = await register(null, {
+      email: 'staff@acc.test',
+      role: 'ADMIN',
+      adminKey: ADMIN_KEY,
+    });
     expect(response.status).toBe(409);
     expect(response.body.error.message).not.toMatch(/Karim|staff account/);
   });
@@ -75,15 +79,24 @@ describe('one email, one account', () => {
 });
 
 describe('who may create accounts', () => {
-  it('needs the admin key for a staff account when nobody is signed in', async () => {
-    const without = await register(null, { email: 'sneaky@acc.test', role: 'STAFF' });
-    expect(without.status).toBe(403);
-    const withKey = await register(null, {
-      email: 'invited@acc.test',
-      role: 'STAFF',
-      adminKey: ADMIN_KEY,
-    });
-    expect(withKey.status).toBe(201);
+  it('refuses teacher and staff sign-up, even with the admin key', async () => {
+    for (const role of ['TEACHER', 'STAFF', undefined]) {
+      const response = await register(null, {
+        email: 'sneaky@acc.test',
+        role,
+        adminKey: ADMIN_KEY,
+      });
+      expect(response.status).toBe(403);
+    }
+    expect(await query(`SELECT id FROM users WHERE email = 'sneaky@acc.test'`)).toHaveLength(0);
+  });
+
+  it('lets an administrator create teacher and staff accounts', async () => {
+    for (const role of ['TEACHER', 'STAFF']) {
+      const response = await register(admin, { email: `made-${role}@acc.test`, role });
+      expect(response.status).toBe(201);
+      expect(response.body.data).toMatchObject({ role, mustChangePassword: true });
+    }
   });
 
   it('refuses staff and teachers', async () => {

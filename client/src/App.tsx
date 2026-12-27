@@ -12,7 +12,7 @@ import { TeacherBudget, TeacherMeals, TeacherOrders, TeacherOverview } from './p
 import { Icon, type IconName } from './icons';
 import { NoticeBell, useNotices } from './NoticeBell';
 import { ThemeButton } from './ThemeButton';
-import { Alert, Avatar, Button, Field, Input, Select, Tabs } from './ui';
+import { Alert, Avatar, Button, Field, Input, Tabs } from './ui';
 
 interface NavigationItem {
   id: string;
@@ -372,7 +372,6 @@ function AuthScreen({
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [role, setRole] = useState<Role>('TEACHER');
   const [loginRole, setLoginRole] = useState<Role>('TEACHER');
   const [adminKey, setAdminKey] = useState('');
   const [error, setError] = useState('');
@@ -387,7 +386,6 @@ function AuthScreen({
     setAdminKey('');
     setEmail('');
     setFullName('');
-    setRole('TEACHER');
     setLoginRole('TEACHER');
     onModeChange(newMode);
   }
@@ -406,8 +404,8 @@ function AuthScreen({
             fullName: fullName.trim(),
             email: email.trim(),
             password,
-            role,
-            adminKey: role !== 'TEACHER' ? adminKey.trim() : undefined,
+            role: 'ADMIN',
+            adminKey: adminKey.trim(),
           },
         });
         setSuccess('Account created successfully. Please sign in with your email and password.');
@@ -415,7 +413,7 @@ function AuthScreen({
         setConfirmPassword('');
         setAdminKey('');
         // The account can only sign in with the role it has.
-        setLoginRole(role);
+        setLoginRole('ADMIN');
         onModeChange('login');
       } else {
         await onLogin(email.trim(), password, loginRole);
@@ -442,7 +440,7 @@ function AuthScreen({
       <section className="auth-panel">
         <ThemeButton />
         <div>
-          <h2>{mode === 'login' ? 'Sign in' : 'Create an account'}</h2>
+          <h2>{mode === 'login' ? 'Sign in' : 'Create an administrator account'}</h2>
           {notice && (
             <Alert tone="info" onClose={onDismissNotice}>
               {notice}
@@ -477,27 +475,15 @@ function AuthScreen({
                     onChange={(e) => setFullName(e.target.value)}
                   />
                 </Field>
-                <Field label="Account role">
-                  <Select value={role} onChange={(e) => setRole(e.target.value as Role)}>
-                    <option value="TEACHER">Teacher</option>
-                    <option value="STAFF">Staff (Operations)</option>
-                    <option value="ADMIN">Administrator</option>
-                  </Select>
+                <Field label="Admin key" hint="The department's key for administrator accounts.">
+                  <Input
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete="off"
+                    required
+                    value={adminKey}
+                    onChange={(e) => setAdminKey(e.target.value)}
+                  />
                 </Field>
-                {role !== 'TEACHER' && (
-                  <Field
-                    label="Admin key"
-                    hint="Staff and administrator accounts need the department's key."
-                  >
-                    <Input
-                      type={showPassword ? 'text' : 'password'}
-                      autoComplete="off"
-                      required
-                      value={adminKey}
-                      onChange={(e) => setAdminKey(e.target.value)}
-                    />
-                  </Field>
-                )}
               </>
             )}
             <Field label="University email">
@@ -549,13 +535,13 @@ function AuthScreen({
           <div className="auth-switch">
             {mode === 'login' ? (
               <>
-                No account yet?{' '}
+                Teachers and staff get their account from an administrator.{' '}
                 <button
                   type="button"
                   className="link-button"
                   onClick={() => switchMode('register')}
                 >
-                  Create an account
+                  Register as an administrator
                 </button>
               </>
             ) : (

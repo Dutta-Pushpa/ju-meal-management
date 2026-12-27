@@ -120,12 +120,12 @@ teachers' records.
 Creates a user. One email address belongs to one account, and one account has
 one role.
 
-**Auth:** no token is needed. A visitor registers as a `TEACHER` freely, and as
-`STAFF` or `ADMIN` only with `adminKey` matching the server's `ADMIN_KEY`. A
-signed-in `ADMIN` creates any account without the key.
+**Auth:** `ADMIN`. Teachers and staff cannot sign up; an administrator creates
+their accounts. Without a token the only role accepted is `ADMIN`, and only with
+`adminKey` matching the server's `ADMIN_KEY`. Anything else answers `403`.
 
-Without a token, one address may register 100 accounts per rate-limit window.
-Wrong admin keys are limited like failed sign-ins. Both answer `429`.
+Without a token, refused attempts are limited like failed sign-ins and answer
+`429`.
 
 An account an administrator creates starts with `mustChangePassword: true`: until
 the person replaces the password, every other endpoint answers

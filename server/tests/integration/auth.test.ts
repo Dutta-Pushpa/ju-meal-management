@@ -55,6 +55,7 @@ const STAFF_PASSWORD = 'StaffPass123!';
 
 let app: Express;
 let db: Database;
+let adminToken: string;
 
 /** Create an account directly, bypassing the endpoint, for fixtures. */
 async function seedUser(input: {
@@ -73,9 +74,12 @@ async function seedUser(input: {
   return rows[0]!.id;
 }
 
-/** Register through the API and return the created user. */
+/** Create an account through the API as the signed-in administrator. */
 async function registerViaApi(body: Record<string, unknown>): Promise<request.Response> {
-  return request(app).post('/api/auth/register').send(body);
+  return request(app)
+    .post('/api/auth/register')
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send(body);
 }
 
 async function loginViaApi(email: string, password: string): Promise<request.Response> {
@@ -99,6 +103,13 @@ beforeAll(async () => {
      VALUES ('Demo Staff', 'staff@juniv.edu', $1, 'STAFF', '["orders:manage_status"]'::jsonb)`,
     [await hashPassword(STAFF_PASSWORD, TEST_BCRYPT_COST)],
   );
+  await query(
+    `INSERT INTO users (full_name, email, password_hash, role, permissions)
+     VALUES ('Account Admin', 'account-admin@juniv.edu', $1, 'ADMIN', '[]'::jsonb)`,
+    [await hashPassword(STAFF_PASSWORD, TEST_BCRYPT_COST)],
+  );
+  const signedIn = await loginViaApi('account-admin@juniv.edu', STAFF_PASSWORD);
+  adminToken = signedIn.body.data.accessToken as string;
 });
 
 afterAll(async () => {
@@ -228,7 +239,7 @@ describe('POST /api/auth/register', () => {
   });
 
   it('does not allow unauthenticated callers to self-register as an administrator', async () => {
-    const res = await registerViaApi({
+    const res = await request(app).post('/api/auth/register').send({
       fullName: 'Attempted Admin',
       email: 'attempted-admin@juniv.edu',
       password: TEACHER_PASSWORD,
@@ -611,7 +622,7 @@ function jwtDecode(token: string): {
 }
 
 describe('POST /api/auth/register in production', () => {
-  it('needs no access token, but staff and admin need the admin key', async () => {
+  it('lets a visitor register only as an administrator, with the admin key', async () => {
     const { hashPassword } = await import('../../src/utils/password.js');
     await query(
       `INSERT INTO users (full_name, email, password_hash, role, permissions)
@@ -624,30 +635,24 @@ describe('POST /api/auth/register in production', () => {
       logger: silentLogger,
       db,
     });
-    const anonymous = await request(productionApp).post('/api/auth/register').send({
-      fullName: 'Anonymous',
-      email: 'anon@juniv.edu',
-      password: 'NewPassword123!',
-      role: 'TEACHER',
-    });
-    expect(anonymous.status).toBe(201);
-    expect(anonymous.body.data.role).toBe('TEACHER');
-
-    for (const role of ['STAFF', 'ADMIN']) {
-      const body = {
-        fullName: 'Anonymous',
-        email: `anon-${role.toLowerCase()}@juniv.edu`,
-        password: 'NewPassword123!',
-        role,
-      };
-      const withoutKey = await request(productionApp).post('/api/auth/register').send(body);
-      expect(withoutKey.status).toBe(403);
-      const withKey = await request(productionApp)
+    const anonymous = (role: string, adminKey?: string) =>
+      request(productionApp)
         .post('/api/auth/register')
-        .send({ ...body, adminKey: 'production-test-key' });
-      expect(withKey.status).toBe(201);
-      expect(withKey.body.data.role).toBe(role);
+        .send({
+          fullName: 'Anonymous',
+          email: `anon-${role.toLowerCase()}@juniv.edu`,
+          password: 'NewPassword123!',
+          role,
+          adminKey,
+        });
+    for (const role of ['TEACHER', 'STAFF']) {
+      expect((await anonymous(role)).status).toBe(403);
+      expect((await anonymous(role, 'production-test-key')).status).toBe(403);
     }
+    expect((await anonymous('ADMIN')).status).toBe(403);
+    const withKey = await anonymous('ADMIN', 'production-test-key');
+    expect(withKey.status).toBe(201);
+    expect(withKey.body.data.role).toBe('ADMIN');
 
     const staffLogin = await request(productionApp).post('/api/auth/login').send({
       email: 'registration-staff@juniv.edu',

@@ -139,7 +139,7 @@
           }
         },
         {
-          "name": "Register a new teacher",
+          "name": "Create a teacher as admin",
           "event": [
             {
               "listen": "test",
@@ -156,10 +156,13 @@
           ],
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
             "body": {
               "mode": "raw",
-              "raw": "{\"fullName\":\"Newman {{runId}}\",\"email\":\"newman-{{runId}}@example.edu\",\"password\":\"NewmanPass123!\",\"role\":\"TEACHER\"}"
+              "raw": "{\"fullName\":\"Newman {{runId}}\",\"email\":\"newman-{{runId}}@example.edu\",\"password\":\"Temporary123!\",\"role\":\"TEACHER\"}"
             },
             "url": "{{baseUrl}}/api/auth/register"
           }
@@ -185,9 +188,37 @@
             "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": {
               "mode": "raw",
-              "raw": "{\"email\":\"newman-{{runId}}@example.edu\",\"password\":\"NewmanPass123!\"}"
+              "raw": "{\"email\":\"newman-{{runId}}@example.edu\",\"password\":\"Temporary123!\"}"
             },
             "url": "{{baseUrl}}/api/auth/login"
+          }
+        },
+        {
+          "name": "The new teacher chooses a password",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "const d = pm.response.json().data;",
+                  "pm.environment.set('newUserToken', String(d.accessToken));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{newUserToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"currentPassword\":\"Temporary123!\",\"newPassword\":\"NewmanPass123!\"}"
+            },
+            "url": "{{baseUrl}}/api/auth/password"
           }
         },
         {
@@ -210,7 +241,10 @@
               { "key": "Authorization", "value": "Bearer {{adminToken}}" },
               { "key": "Content-Type", "value": "application/json" }
             ],
-            "body": { "mode": "raw", "raw": "{\"name\":\"Newman {{runId}}\"}" },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\":\"Newman {{runId}}\"}"
+            },
             "url": "{{baseUrl}}/api/locations"
           }
         },
@@ -287,7 +321,10 @@
               { "key": "Authorization", "value": "Bearer {{staffToken}}" },
               { "key": "Content-Type", "value": "application/json" }
             ],
-            "body": { "mode": "raw", "raw": "{\"priceMinor\":9900}" },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"priceMinor\":9900}"
+            },
             "url": "{{baseUrl}}/api/staff/menu-items/{{menuItemId}}"
           }
         },
@@ -328,7 +365,10 @@
               { "key": "Authorization", "value": "Bearer {{staffToken}}" },
               { "key": "Content-Type", "value": "application/json" }
             ],
-            "body": { "mode": "raw", "raw": "{\"priceMinor\":9500}" },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"priceMinor\":9500}"
+            },
             "url": "{{baseUrl}}/api/staff/menu-items/{{menuItemId}}"
           }
         },
@@ -379,7 +419,10 @@
               { "key": "Authorization", "value": "Bearer {{newUserToken}}" },
               { "key": "Content-Type", "value": "application/json" }
             ],
-            "body": { "mode": "raw", "raw": "{\"priceMinor\":1}" },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"priceMinor\":1}"
+            },
             "url": "{{baseUrl}}/api/staff/menu-items/{{menuItemId}}"
           }
         }
@@ -693,7 +736,10 @@
               { "key": "Authorization", "value": "Bearer {{newUserToken}}" },
               { "key": "Content-Type", "value": "application/json" }
             ],
-            "body": { "mode": "raw", "raw": "{\"reason\":\"Changed my mind\"}" },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"reason\":\"Changed my mind\"}"
+            },
             "url": "{{baseUrl}}/api/orders/{{overdraftOrderId}}/cancel"
           }
         },
@@ -761,7 +807,10 @@
               { "key": "Authorization", "value": "Bearer {{newUserToken}}" },
               { "key": "Content-Type", "value": "application/json" }
             ],
-            "body": { "mode": "raw", "raw": "{\"reason\":\"Changed my mind\"}" },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"reason\":\"Changed my mind\"}"
+            },
             "url": "{{baseUrl}}/api/orders/{{orderId}}/cancel"
           }
         },
@@ -805,7 +854,10 @@
               { "key": "Authorization", "value": "Bearer {{newUserToken}}" },
               { "key": "Content-Type", "value": "application/json" }
             ],
-            "body": { "mode": "raw", "raw": "{\"reason\":\"Again\"}" },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"reason\":\"Again\"}"
+            },
             "url": "{{baseUrl}}/api/orders/{{orderId}}/cancel"
           }
         }
@@ -861,7 +913,10 @@
               { "key": "Authorization", "value": "Bearer {{newUserToken}}" },
               { "key": "Content-Type", "value": "application/json" }
             ],
-            "body": { "mode": "raw", "raw": "{\"decision\":\"approved\"}" },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"decision\":\"approved\"}"
+            },
             "url": "{{baseUrl}}/api/staff/budget-requests/{{requestId}}/decision"
           }
         },
@@ -882,7 +937,10 @@
               { "key": "Authorization", "value": "Bearer {{adminToken}}" },
               { "key": "Content-Type", "value": "application/json" }
             ],
-            "body": { "mode": "raw", "raw": "{\"decision\":\"approved\"}" },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"decision\":\"approved\"}"
+            },
             "url": "{{baseUrl}}/api/staff/budget-requests/{{requestId}}/decision"
           }
         },
@@ -945,7 +1003,10 @@
               { "key": "Authorization", "value": "Bearer {{adminToken}}" },
               { "key": "Content-Type", "value": "application/json" }
             ],
-            "body": { "mode": "raw", "raw": "{\"isActive\":false}" },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"isActive\":false}"
+            },
             "url": "{{baseUrl}}/api/staff/users/{{newUserId}}"
           }
         },

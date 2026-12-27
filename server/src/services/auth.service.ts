@@ -144,11 +144,14 @@ export async function registerUser(
   // creation would create an account that could act beyond its role.
   const permissions: Permission[] = [];
 
-  // Anyone may sign up as a teacher. STAFF and
-  // ADMIN accounts can see and change other people's data, so they need the
-  // shared admin key, unless an existing administrator is creating the account.
-  // The key is never echoed back in responses or audit metadata.
-  if (input.role !== 'TEACHER' && actor?.role !== 'ADMIN') {
+  // Teacher and staff accounts are created by a signed-in administrator only.
+  // An administrator may also sign up without a session, using the shared admin
+  // key, so that a new site can get its first one. The key is never echoed back
+  // in responses or audit metadata.
+  if (actor?.role !== 'ADMIN') {
+    if (input.role !== 'ADMIN') {
+      throw forbidden('Only an administrator may create teacher and staff accounts.');
+    }
     if (!input.adminKey || !deps.adminKey || !sameSecret(input.adminKey, deps.adminKey)) {
       throw forbidden('The admin key is incorrect or missing.');
     }

@@ -64,10 +64,10 @@ export function requireAuth(deps: AuthMiddlewareDeps): RequestHandler {
 /**
  * Resolve the user when a token is provided, but let anonymous requests pass.
  *
- * For endpoints that change behaviour based on who is calling. Open
- * self-registration is the main case: a caller with a live ADMIN token may
- * create an ADMIN account without the shared admin key, while an anonymous
- * caller still needs that key. An unusable or expired token is treated as
+ * For endpoints that change behaviour based on who is calling. Registration is
+ * the main case: a caller with a live ADMIN token may create any account, while
+ * an anonymous caller can only create an ADMIN account, with the shared admin
+ * key. An unusable or expired token is treated as
  * anonymous, and the route's own guards decide the outcome.
  */
 export function optionalAuth(deps: AuthMiddlewareDeps): RequestHandler {

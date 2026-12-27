@@ -120,13 +120,13 @@ account. Two people may share a name; the administrator is warned.
 
 ## Assumptions pending department confirmation
 
-| #   | Assumption                                                            | Can be changed                     |
-| --- | --------------------------------------------------------------------- | ---------------------------------- |
-| A1  | "Cafeteria" and "Central Cafeteria" are the same vendor               | Food locations                     |
-| A2  | There is no weekend or holiday calendar; every day can be ordered for | Deactivate the locations meanwhile |
-| A3  | Anyone may register as a teacher; staff and admin need the admin key  | `ADMIN_KEY` sets the key           |
-| A4  | A teacher may order from any active location                          | Not configurable                   |
-| A5  | Staff may edit menus and prices                                       | Not configurable                   |
+| #   | Assumption                                                                                  | Can be changed                     |
+| --- | ------------------------------------------------------------------------------------------- | ---------------------------------- |
+| A1  | "Cafeteria" and "Central Cafeteria" are the same vendor                                     | Food locations                     |
+| A2  | There is no weekend or holiday calendar; every day can be ordered for                       | Deactivate the locations meanwhile |
+| A3  | Only an administrator creates teacher and staff accounts; admin sign-up needs the admin key | `ADMIN_KEY` sets the key           |
+| A4  | A teacher may order from any active location                                                | Not configurable                   |
+| A5  | Staff may edit menus and prices                                                             | Not configurable                   |
 
 ## Open questions for the department
 
