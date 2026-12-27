@@ -11,6 +11,7 @@ import {
   Empty,
   Field,
   Input,
+  LoadError,
   Loading,
   Modal,
   PageHeader,
@@ -30,6 +31,7 @@ export function AdminMenus({ token }: { token: string }) {
   const [items, setItems] = useState<MenuItem[]>([]);
   const [locations, setLocations] = useState<Location[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -49,7 +51,7 @@ export function AdminMenus({ token }: { token: string }) {
   });
   async function load() {
     setLoading(true);
-    setError('');
+    setLoadError('');
     setItems([]);
     setLocations([]);
     try {
@@ -62,7 +64,7 @@ export function AdminMenus({ token }: { token: string }) {
       if (!form.foodLocationId && locationData[0])
         setForm((f) => ({ ...f, foodLocationId: String(locationData[0].id) }));
     } catch (e) {
-      setError(asMessage(e));
+      setLoadError(asMessage(e));
     } finally {
       setLoading(false);
     }
@@ -205,6 +207,7 @@ export function AdminMenus({ token }: { token: string }) {
         }
       />
       {error && !formOpen && !removing && <Alert>{error}</Alert>}
+      {loadError && <LoadError error={loadError} onRetry={() => void load()} />}
       {success && (
         <Alert tone="success" onClose={() => setSuccess('')}>
           {success}
@@ -212,7 +215,7 @@ export function AdminMenus({ token }: { token: string }) {
       )}
       <Card>
         <div className="toolbar">
-          <h2>{loading ? 'Dishes' : count(shown.length, 'dish', 'dishes')}</h2>
+          <h2>{loading || loadError ? 'Dishes' : count(shown.length, 'dish', 'dishes')}</h2>
           <div className="button-row">
             <Select
               aria-label="Food location"
@@ -236,7 +239,7 @@ export function AdminMenus({ token }: { token: string }) {
         </div>
         {loading ? (
           <Loading />
-        ) : shown.length ? (
+        ) : loadError ? null : shown.length ? (
           <TableWrap stack="wide">
             <thead>
               <tr>

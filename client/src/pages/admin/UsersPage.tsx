@@ -11,6 +11,7 @@ import {
   Empty,
   Field,
   Input,
+  LoadError,
   Loading,
   Modal,
   PageHeader,
@@ -115,14 +116,14 @@ export function AdminUsers({ token, sessionUser }: { token: string; sessionUser:
           </Button>
         }
       />
-      {error && <Alert>{error}</Alert>}
+      {error && <LoadError error={error} onRetry={() => void reload()} />}
       {action.error && !dialog && <Alert>{action.error}</Alert>}
       {action.success && (
         <Alert tone="success" onClose={() => action.setSuccess('')}>
           {action.success}
         </Alert>
       )}
-      <Card>
+      <Card className="admin-users-card">
         <div className="toolbar">
           <Tabs
             label="Role"

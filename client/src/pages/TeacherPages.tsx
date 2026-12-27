@@ -46,6 +46,7 @@ import {
   Field,
   Figures,
   Input,
+  LoadError,
   Loading,
   Modal,
   PageHeader,
@@ -87,6 +88,7 @@ export function TeacherOverview({
   const [orders, setOrders] = useState<Order[]>([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
+  const [retryCount, setRetryCount] = useState(0);
   const today = todayInDhaka();
   const duty = useLoad(
     () => api<Routine>(`/delivery/routine?from=${today}&to=${today}`, { token }),
@@ -118,7 +120,7 @@ export function TeacherOverview({
     return () => {
       cancelled = true;
     };
-  }, [token]);
+  }, [token, retryCount]);
 
   const deadlines = useLoad(() => api<Deadlines>('/orders/deadlines', { token }), [token]);
   const minutesLeft = deadlines.data ? minutesUntil(dhakaClock(), deadlines.data.orderBy) : 0;
@@ -130,11 +132,11 @@ export function TeacherOverview({
   return (
     <>
       <PageHeader title={`Good ${getGreeting()}, ${user.fullName}`} />
-      {error && <Alert>{error}</Alert>}
+      {error && <LoadError error={error} onRetry={() => setRetryCount((count) => count + 1)} />}
       {!loading && budget && <BalanceWarning budget={budget} />}
       {loading ? (
         <Loading />
-      ) : (
+      ) : error ? null : (
         <>
           <div className="content-grid grid-wide-left">
             <Card>
@@ -362,6 +364,10 @@ export function TeacherMeals({ token, user }: { token: string; user: User }) {
   const [changes, setChanges] = useState<string[]>([]);
   const [reviewing, setReviewing] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [locationsError, setLocationsError] = useState('');
+  const [menuError, setMenuError] = useState('');
+  const [locationsAttempt, setLocationsAttempt] = useState(0);
+  const [menuAttempt, setMenuAttempt] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -377,7 +383,7 @@ export function TeacherMeals({ token, user }: { token: string; user: User }) {
   useEffect(() => storeCart(user.id, cart), [user.id, cart]);
 
   // The bar that leads to the cart is only in the way once the cart is on screen.
-  const ready = !loading && locations.length > 0;
+  const ready = !loading && !locationsError && locations.length > 0;
   useEffect(() => {
     const element = cartCard.current;
     if (!element) return;
@@ -426,6 +432,8 @@ export function TeacherMeals({ token, user }: { token: string; user: User }) {
 
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
+    setLocationsError('');
     api<Location[]>('/locations', { token })
       .then((data) => {
         if (cancelled) return;
@@ -448,7 +456,7 @@ export function TeacherMeals({ token, user }: { token: string; user: User }) {
         }
       })
       .catch((e) => {
-        if (!cancelled) setError(asMessage(e));
+        if (!cancelled) setLocationsError(asMessage(e));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -456,13 +464,13 @@ export function TeacherMeals({ token, user }: { token: string; user: User }) {
     return () => {
       cancelled = true;
     };
-  }, [token, user.id]);
+  }, [token, user.id, locationsAttempt]);
 
   useEffect(() => {
     if (locationId === undefined) return;
     let cancelled = false;
     setItems(undefined);
-    setError('');
+    setMenuError('');
     api<Menu>(`/locations/${locationId}/menu`, { token })
       .then((data) => {
         if (cancelled) return;
@@ -471,13 +479,13 @@ export function TeacherMeals({ token, user }: { token: string; user: User }) {
       })
       .catch((e) => {
         if (cancelled) return;
-        setItems([]);
-        setError(asMessage(e));
+        setItems(undefined);
+        setMenuError(asMessage(e));
       });
     return () => {
       cancelled = true;
     };
-  }, [token, locationId]);
+  }, [token, locationId, menuAttempt]);
 
   /** Copy a past order into the editable cart; never place an order here. */
   async function orderAgain(order: Order) {
@@ -653,6 +661,12 @@ export function TeacherMeals({ token, user }: { token: string; user: User }) {
         </Alert>
       )}
       {error && <Alert>{error}</Alert>}
+      {locationsError && (
+        <LoadError
+          error={locationsError}
+          onRetry={() => setLocationsAttempt((attempt) => attempt + 1)}
+        />
+      )}
       {changes.length > 0 && (
         <Alert tone="warning" onClose={() => setChanges([])}>
           <strong>Your cart has changed.</strong> {changes.join(' ')}
@@ -667,7 +681,7 @@ export function TeacherMeals({ token, user }: { token: string; user: User }) {
       {budget && <BalanceWarning budget={budget} />}
       {loading ? (
         <Loading />
-      ) : locations.length === 0 ? (
+      ) : locationsError ? null : locations.length === 0 ? (
         <Empty
           icon="pin"
           title="No locations available"
@@ -763,7 +777,12 @@ export function TeacherMeals({ token, user }: { token: string; user: User }) {
                   ))}
                 </nav>
               )}
-              {!items || !location ? (
+              {menuError ? (
+                <LoadError
+                  error={menuError}
+                  onRetry={() => setMenuAttempt((attempt) => attempt + 1)}
+                />
+              ) : !items || !location ? (
                 <Loading />
               ) : !items.some((item) => item.isActive !== false) ? (
                 <Empty icon="meal" title="Nothing on the menu here today" />
@@ -1023,6 +1042,7 @@ export function TeacherOrders({ token }: { token: string }) {
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
   const [status, setStatus] = useState('ALL');
   const [busyId, setBusyId] = useState<number | null>(null);
   const [cancelId, setCancelId] = useState<number | null>(null);
@@ -1031,11 +1051,12 @@ export function TeacherOrders({ token }: { token: string }) {
   async function load() {
     setLoading(true);
     setError('');
+    setLoadError('');
     setOrders([]);
     try {
       setOrders(await apiAll<Order>('/orders/mine', 'pageSize', { token }));
     } catch (e) {
-      setError(asMessage(e));
+      setLoadError(asMessage(e));
     } finally {
       setLoading(false);
     }
@@ -1080,6 +1101,7 @@ export function TeacherOrders({ token }: { token: string }) {
         }
       />
       {error && cancelId === null && <Alert>{error}</Alert>}
+      {loadError && <LoadError error={loadError} onRetry={() => void load()} />}
       {success && (
         <Alert tone="success" onClose={() => setSuccess('')}>
           {success}
@@ -1087,7 +1109,7 @@ export function TeacherOrders({ token }: { token: string }) {
       )}
       <Card>
         <div className="toolbar">
-          <h2>{count(filtered.length, 'order')}</h2>
+          <h2>{loading || loadError ? 'My orders' : count(filtered.length, 'order')}</h2>
           <Tabs
             label="Status"
             value={status}
@@ -1103,7 +1125,7 @@ export function TeacherOrders({ token }: { token: string }) {
         </div>
         {loading ? (
           <Loading />
-        ) : filtered.length === 0 ? (
+        ) : loadError ? null : filtered.length === 0 ? (
           <Empty icon="meal" title="No orders here" detail="Orders you place will appear here." />
         ) : (
           <OrderTable
@@ -1159,8 +1181,9 @@ export function TeacherBudget({ token }: { token: string }) {
   const [month, setMonth] = useState(currentDhakaMonth());
   const [budget, setBudget] = useState<BudgetSummary | null>(null);
   const [ledger, setLedger] = useState<LedgerEntry[]>([]);
-  const [loadingData, setLoadingData] = useState(false);
+  const [loadingData, setLoadingData] = useState(true);
   const [error, setError] = useState('');
+  const [retryCount, setRetryCount] = useState(0);
   const { year, month: monthNumber } = splitMonth(month);
   useEffect(() => {
     if (!month) {
@@ -1194,7 +1217,7 @@ export function TeacherBudget({ token }: { token: string }) {
     return () => {
       cancelled = true;
     };
-  }, [token, month, year, monthNumber]);
+  }, [token, month, year, monthNumber, retryCount]);
   return (
     <>
       <PageHeader
@@ -1210,9 +1233,10 @@ export function TeacherBudget({ token }: { token: string }) {
           />
         }
       />
-      {error && <Alert>{error}</Alert>}
       {loadingData ? (
         <Loading />
+      ) : error ? (
+        <LoadError error={error} onRetry={() => setRetryCount((count) => count + 1)} />
       ) : budget ? (
         <>
           {budget && !budget.hasAllocation && (
@@ -1308,6 +1332,8 @@ export function TeacherBudget({ token }: { token: string }) {
 /** Request a budget increase or extra debt allowance, and track the decision. */
 export function TeacherBudgetRequests({ token }: { token: string }) {
   const [requests, setRequests] = useState<BudgetRequest[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [requestType, setRequestType] = useState<'budget_increase' | 'debt_allowance'>(
     'budget_increase',
   );
@@ -1318,10 +1344,14 @@ export function TeacherBudgetRequests({ token }: { token: string }) {
   const [success, setSuccess] = useState('');
 
   async function load() {
+    setLoading(true);
+    setLoadError('');
     try {
       setRequests(await api<BudgetRequest[]>('/teacher/budget-requests?perPage=20', { token }));
     } catch (e) {
-      setError(asMessage(e));
+      setLoadError(asMessage(e));
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -1369,6 +1399,7 @@ export function TeacherBudgetRequests({ token }: { token: string }) {
         </div>
       </div>
       {error && <Alert>{error}</Alert>}
+      {loadError && <LoadError error={loadError} onRetry={() => void load()} />}
       {success && (
         <Alert tone="success" onClose={() => setSuccess('')}>
           {success}
@@ -1400,7 +1431,9 @@ export function TeacherBudgetRequests({ token }: { token: string }) {
         </Field>
         <Button disabled={submitting}>{submitting ? 'Sending…' : 'Send request'}</Button>
       </form>
-      {requests.length === 0 ? (
+      {loading ? (
+        <Loading />
+      ) : loadError ? null : requests.length === 0 ? (
         <p className="muted request-none">You have not sent any requests.</p>
       ) : (
         <TableWrap stack>

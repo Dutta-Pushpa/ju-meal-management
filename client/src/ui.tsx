@@ -229,10 +229,27 @@ export function Alert({
 }
 export function Loading({ label = 'Loading…' }: { label?: string }) {
   return (
-    <div className="loading" role="status">
-      <span className="spinner" />
-      {label}
+    <div className="loading" role="status" aria-label={label} aria-busy="true">
+      <div className="skeleton-lines" aria-hidden="true">
+        <span className="skeleton-line skeleton-title" />
+        <span className="skeleton-line" />
+        <span className="skeleton-line skeleton-short" />
+        <span className="skeleton-line skeleton-medium" />
+      </div>
     </div>
+  );
+}
+export function LoadError({ error, onRetry }: { error: string; onRetry: () => void }) {
+  return (
+    <Alert
+      action={
+        <Button variant="secondary" onClick={() => void onRetry()}>
+          <Icon name="refresh" size={16} /> Try again
+        </Button>
+      }
+    >
+      {error}
+    </Alert>
   );
 }
 export function Empty({

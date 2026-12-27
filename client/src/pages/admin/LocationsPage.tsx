@@ -11,6 +11,7 @@ import {
   Empty,
   Field,
   Input,
+  LoadError,
   Loading,
   Modal,
   PageHeader,
@@ -28,6 +29,7 @@ export function AdminLocations({ token, user }: { token: string; user: User }) {
   const canEdit = user.role === 'ADMIN';
   const [locations, setLocations] = useState<Location[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [editId, setEditId] = useState<number | null>(null);
@@ -36,12 +38,12 @@ export function AdminLocations({ token, user }: { token: string; user: User }) {
   const [busy, setBusy] = useState(false);
   async function load() {
     setLoading(true);
-    setError('');
+    setLoadError('');
     setLocations([]);
     try {
       setLocations(await api<Location[]>('/locations/manage/all', { token }));
     } catch (e) {
-      setError(asMessage(e));
+      setLoadError(asMessage(e));
     } finally {
       setLoading(false);
     }
@@ -146,6 +148,7 @@ export function AdminLocations({ token, user }: { token: string; user: User }) {
         }
       />
       {error && !formOpen && <Alert>{error}</Alert>}
+      {loadError && <LoadError error={loadError} onRetry={() => void load()} />}
       {success && (
         <Alert tone="success" onClose={() => setSuccess('')}>
           {success}
@@ -153,11 +156,11 @@ export function AdminLocations({ token, user }: { token: string; user: User }) {
       )}
       <Card>
         <div className="toolbar">
-          <h2>{loading ? 'Locations' : count(locations.length, 'location')}</h2>
+          <h2>{loading || loadError ? 'Locations' : count(locations.length, 'location')}</h2>
         </div>
         {loading ? (
           <Loading />
-        ) : locations.length ? (
+        ) : loadError ? null : locations.length ? (
           <TableWrap stack>
             <thead>
               <tr>

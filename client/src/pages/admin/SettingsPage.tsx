@@ -3,7 +3,7 @@ import { api } from '../../api';
 import { dhakaTime, minorToTaka, money, takaToMinor } from '../../format';
 import { useAction, useLoad } from '../../hooks';
 import type { AppSetting } from '../../types';
-import { Alert, Button, Card, Field, Input, Loading, PageHeader } from '../../ui';
+import { Alert, Button, Card, Field, Input, LoadError, Loading, PageHeader } from '../../ui';
 
 /** Admin page: when teachers may order, and how far below zero they may go. */
 
@@ -82,7 +82,10 @@ export function AdminSettings({ token }: { token: string }) {
         title="Policy settings"
         description="When teachers may order, and how far below zero their balance may go."
       />
-      {(action.error || settings.error) && <Alert>{action.error || settings.error}</Alert>}
+      {action.error && <Alert>{action.error}</Alert>}
+      {settings.error && (
+        <LoadError error={settings.error} onRetry={() => void settings.reload()} />
+      )}
       {action.success && (
         <Alert tone="success" onClose={() => action.setSuccess('')}>
           {action.success}
