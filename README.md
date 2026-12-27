@@ -37,7 +37,9 @@ and track collection and delivery.
 - Secure sign-in and sign-out
 - Monthly budget, spending, and remaining balance
 - Browse food locations and menus with live prices and availability
-- Build an order, review the itemised total, submit before the cutoff
+- Build an order, review itemised dishes grouped by location, total, current balance, and estimated balance after ordering
+- Add dishes from a recent order to the editable cart; current prices and availability are checked, and nothing is submitted until confirmed
+- Mobile-friendly location and category navigation with a cart shortcut available while scrolling
 - Order history with per-item detail
 - Budget transaction history
 - Cancel and receive a refund before the cutoff

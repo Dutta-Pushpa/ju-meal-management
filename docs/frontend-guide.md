@@ -98,7 +98,9 @@ Open `http://localhost:5173`. Vite forwards `/api` and `/health` to the Express 
 ### Part B — Teacher meal ordering
 
 - `TeacherOverview` reads `/api/orders/mine`, `/api/teacher/budget` and today's `/api/delivery/routine`.
-- `TeacherMeals` reads `/api/locations`, then `/api/locations/:id/menu`, and submits to `POST /api/orders`.
+- `TeacherMeals` reads `/api/locations`, `/api/locations/:id/menu`, the three most recent `/api/orders/mine` entries and the teacher budget, then submits only after confirmation to `POST /api/orders`.
+- “Order again” rebuilds a draft from a recent order, fetches the current menu for each active location, drops unavailable or closed-location dishes, and merges eligible dishes into the existing cart. Historical items not linked to a menu dish are skipped with a notice. It never submits automatically; the teacher can edit quantities and notes before reviewing and confirming.
+- On small screens, food locations scroll horizontally, category links jump to menu groups, and a fixed cart shortcut stays accessible while scrolling. Checkout itemizes quantities and subtotals by location and shows the estimated total, current balance, and estimated balance after the order when available.
 - `TeacherOrders` reads `/api/orders/mine` and uses `POST /api/orders/:id/cancel` for cancellation.
 - `TeacherBudget` reads `/api/teacher/budget` and `/api/teacher/budget/ledger`.
 - Never compute a payable total or remaining budget as an authority in the browser. The server revalidates item prices, cutoff, balance, and refund eligibility inside the business workflow.
