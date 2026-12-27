@@ -1,5 +1,5 @@
 import { takaToMinor } from './format';
-import type { MenuItem } from './types';
+import type { MenuItem, Order } from './types';
 
 /**
  * The teacher's cart.
@@ -108,6 +108,42 @@ export function cartTotal(cart: Cart): number {
   return cart.parts.reduce((sum, part) => sum + partTotal(part), 0);
 }
 
+/** Build a new cart from menu-backed items in a previous order. */
+export function cartFromOrder(order: Order): { cart: Cart; skippedItems: number } {
+  let cart = emptyCart();
+  let skippedItems = 0;
+  for (const item of order.items) {
+    if (item.menuItemId === null || item.menuItemId === undefined) {
+      skippedItems += 1;
+      continue;
+    }
+    cart = setQuantity(
+      cart,
+      item.foodLocation,
+      { menuItemId: item.menuItemId, name: item.name, priceMinor: item.unitPrice.amountMinor },
+      item.quantity,
+    );
+  }
+  return { cart, skippedItems };
+}
+
+/** Add another cart's quantities without overwriting the teacher's current cart. */
+export function addCart(current: Cart, addition: Cart): Cart {
+  let result = current.parts.length ? current : emptyCart();
+  for (const part of addition.parts) {
+    for (const line of part.lines) {
+      const quantity = quantityOf(result, part.locationId, line.menuItemId);
+      result = setQuantity(
+        result,
+        { id: part.locationId, name: part.locationName },
+        line,
+        quantity + line.quantity,
+      );
+    }
+  }
+  return result;
+}
+
 export function dishCount(parts: CartPart[]): number {
   return parts.reduce((sum, part) => sum + part.lines.reduce((n, line) => n + line.quantity, 0), 0);
 }
@@ -127,7 +163,7 @@ export function refreshPart(
   const changes: string[] = [];
   const lines = part.lines.flatMap((line) => {
     const dish = menu.find((item) => item.id === line.menuItemId);
-    if (!dish) {
+    if (!dish || !dish.isAvailable || dish.isActive === false) {
       changes.push(`${line.name} is no longer available at ${part.locationName}.`);
       return [];
     }
