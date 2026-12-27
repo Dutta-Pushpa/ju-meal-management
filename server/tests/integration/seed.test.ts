@@ -15,8 +15,8 @@ import { closePool, count, getPool, query } from '../helpers/database.js';
 
 const SEEDS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../../db/seeds');
 
-/** Run every seed file, in order, against the test database, generating fresh hashes. */
-async function runSeed(): Promise<void> {
+/** Run seed fixtures against the test database, generating fresh hashes. */
+async function runSeed(includeActivity = true): Promise<void> {
   getPool();
 
   const cost = 4; // lowest valid cost, to keep the test fast
@@ -27,7 +27,12 @@ async function runSeed(): Promise<void> {
   ]);
 
   const literal = (value: string): string => `'${value.replaceAll("'", "''")}'`;
-  for (const file of (await readdir(SEEDS_DIR)).filter((f) => f.endsWith('.sql')).sort()) {
+  const files = (await readdir(SEEDS_DIR))
+    .filter(
+      (f) => f.endsWith('.sql') && (includeActivity || f !== '004_demo_activity_additive.sql'),
+    )
+    .sort();
+  for (const file of files) {
     const sql = await readFile(path.join(SEEDS_DIR, file), 'utf8');
     await query(
       sql
@@ -256,6 +261,111 @@ describe('seed data', () => {
     `);
 
     expect(Number(rows[0]?.mismatches)).toBe(0);
+  });
+
+  it('adds activity to existing accounts once without changing users, vendors, or menus', async () => {
+    await runSeed(false);
+    const usersBefore = await query(
+      `SELECT id, full_name, email, role, password_hash FROM users ORDER BY id`,
+    );
+    const locationsBefore = await query(
+      `SELECT id, name, name_bn, is_active FROM food_locations ORDER BY id`,
+    );
+    const menusBefore = await query(
+      `SELECT id, food_location_id, name, price_minor, is_available, is_active FROM menu_items ORDER BY id`,
+    );
+    const teacherCount = await count('users', "role = 'TEACHER'");
+    const ordersBefore = await count('orders');
+    const fixture = await readFile(path.join(SEEDS_DIR, '004_demo_activity_additive.sql'), 'utf8');
+
+    await query(fixture);
+    const firstCounts = await Promise.all(
+      [
+        'orders',
+        'order_items',
+        'budget_monthly_allocations',
+        'budget_ledger',
+        'budget_requests',
+        'order_status_events',
+        'audit_logs',
+      ].map((table) => count(table)),
+    );
+
+    expect(await count('orders')).toBe(ordersBefore + teacherCount * 10);
+    const perTeacher = await query<{ count: string }>(`
+      SELECT count(*)::text AS count
+      FROM users u
+      WHERE u.role = 'TEACHER'
+        AND (SELECT count(*) FROM orders o
+             WHERE o.teacher_id = u.id
+               AND o.idempotency_key LIKE 'demo-activity-v1:%') = 10
+    `);
+    expect(Number(perTeacher[0]?.count)).toBe(teacherCount);
+
+    await query(fixture);
+    const secondCounts = await Promise.all(
+      [
+        'orders',
+        'order_items',
+        'budget_monthly_allocations',
+        'budget_ledger',
+        'budget_requests',
+        'order_status_events',
+        'audit_logs',
+      ].map((table) => count(table)),
+    );
+    expect(secondCounts).toEqual(firstCounts);
+    expect(
+      await query(`SELECT id, full_name, email, role, password_hash FROM users ORDER BY id`),
+    ).toEqual(usersBefore);
+    expect(
+      await query(`SELECT id, name, name_bn, is_active FROM food_locations ORDER BY id`),
+    ).toEqual(locationsBefore);
+    expect(
+      await query(
+        `SELECT id, food_location_id, name, price_minor, is_available, is_active FROM menu_items ORDER BY id`,
+      ),
+    ).toEqual(menusBefore);
+
+    const badOrderTotals = await query<{ count: string }>(`
+      SELECT count(*)::text AS count
+      FROM orders o
+      WHERE o.idempotency_key LIKE 'demo-activity-v1:%'
+        AND o.total_minor IS DISTINCT FROM (
+          SELECT sum(coalesce(i.actual_cost_minor, i.line_total_minor))
+          FROM order_items i WHERE i.order_id = o.id
+        )
+    `);
+    expect(Number(badOrderTotals[0]?.count)).toBe(0);
+
+    const badLedgerTotals = await query<{ count: string }>(`
+      SELECT count(*)::text AS count
+      FROM orders o
+      WHERE o.idempotency_key LIKE 'demo-activity-v1:%'
+        AND coalesce((SELECT sum(l.amount_minor) FROM budget_ledger l
+                      WHERE l.order_id = o.id
+                        AND l.entry_type IN ('debit', 'refund', 'adjustment')), 0)
+            <> CASE WHEN o.status = 'CANCELLED' THEN 0 ELSE -o.total_minor END
+    `);
+    expect(Number(badLedgerTotals[0]?.count)).toBe(0);
+
+    const duplicatePendingRequests = await query<{ count: string }>(`
+      SELECT count(*)::text AS count FROM (
+        SELECT teacher_id, request_type FROM budget_requests
+        WHERE status = 'pending' GROUP BY teacher_id, request_type HAVING count(*) > 1
+      ) duplicates
+    `);
+    expect(Number(duplicatePendingRequests[0]?.count)).toBe(0);
+
+    const badTransitions = await query<{ count: string }>(`
+      SELECT count(*)::text AS count FROM orders o
+      WHERE o.idempotency_key LIKE 'demo-activity-v1:%'
+        AND ((o.status = 'DELIVERED' AND (o.delivery_confirmed_at IS NULL OR o.delivery_confirmed_by IS NULL
+              OR EXISTS (SELECT 1 FROM order_items i WHERE i.order_id = o.id AND i.status <> 'DELIVERED')))
+          OR (o.status = 'COLLECTED' AND NOT EXISTS (
+              SELECT 1 FROM order_items i WHERE i.order_id = o.id AND i.status = 'COLLECTED')))
+    `);
+    expect(Number(badTransitions[0]?.count)).toBe(0);
   });
 
   it('preserves migration history across a seed', async () => {

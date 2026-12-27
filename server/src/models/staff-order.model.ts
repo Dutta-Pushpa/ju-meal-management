@@ -7,6 +7,7 @@ export interface StaffOrderFilters {
   /** Part of the teacher's name, in any case. */
   search?: string | undefined;
   locationId?: number | undefined;
+  itemStatus?: 'PENDING' | 'COLLECTED' | 'DELIVERED' | undefined;
   status?: 'CONFIRMED' | 'COLLECTED' | 'DELIVERED' | 'CANCELLED' | undefined;
   teacherId?: number | undefined;
 }
@@ -165,7 +166,11 @@ const ORDER_FILTERS = `
         AND ($4::text IS NOT NULL OR o.status <> 'CANCELLED')
         AND ($4::text IS NULL OR o.status = $4)
         AND ($5::bigint IS NULL OR o.teacher_id = $5)
-        AND ($6::text IS NULL OR strpos(lower(u.full_name), lower($6)) > 0)`;
+        AND ($6::text IS NULL OR strpos(lower(u.full_name), lower($6)) > 0)
+        AND ($7::text IS NULL OR EXISTS (
+              SELECT 1 FROM order_items i
+               WHERE i.order_id = o.id AND i.status = $7
+                 AND ($3::bigint IS NULL OR i.food_location_id = $3)))`;
 
 function filterValues(filters: StaffOrderFilters): unknown[] {
   return [
@@ -175,6 +180,7 @@ function filterValues(filters: StaffOrderFilters): unknown[] {
     filters.status ?? null,
     filters.teacherId ?? null,
     filters.search ?? null,
+    filters.itemStatus ?? null,
   ];
 }
 
@@ -218,7 +224,7 @@ export async function listStaffOrders(
        LEFT JOIN users deliverer ON deliverer.id = o.delivery_confirmed_by
        ${ORDER_FILTERS}
       ORDER BY o.order_date DESC, u.full_name, o.created_at, o.id
-      LIMIT $7 OFFSET $8`,
+      LIMIT $8 OFFSET $9`,
     [...filterValues(filters), pageSize, offset],
   );
   return rows;

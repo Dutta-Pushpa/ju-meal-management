@@ -34,6 +34,7 @@ import { presentGroupedOrders, presentStaffOrder } from '../views/staff-order.vi
 import { presentOrder } from '../views/order.view.js';
 
 const ORDER_STATUSES = ['CONFIRMED', 'COLLECTED', 'DELIVERED', 'CANCELLED'] as const;
+const ITEM_STATUSES = ['PENDING', 'COLLECTED', 'DELIVERED'] as const;
 
 /** The longest range of dates one request may ask for. */
 const MAX_RANGE_DAYS = 92;
@@ -51,6 +52,7 @@ export function listStaffOrders(db: Database) {
         ...readDates(req),
         search: readSearch(req),
         locationId: readOptionalIntQuery(req, 'locationId', 1, Number.MAX_SAFE_INTEGER),
+        itemStatus: readEnumQuery(req, 'itemStatus', ITEM_STATUSES),
         status: readEnumQuery(req, 'status', ORDER_STATUSES),
         teacherId: readOptionalIntQuery(req, 'teacherId', 1, Number.MAX_SAFE_INTEGER),
       },
