@@ -12,7 +12,8 @@ import { resolveConnectionString } from './migrate.js';
  *
  * Loads fictional demonstration data so a fresh checkout has something to show
  * without anyone having to type rows in by hand. The full seed resets demo
- * tables; menu and activity modes are additive.
+ * tables; menu and activity modes are additive. The staff/order fixture is
+ * excluded from the full seed and can only run through its dedicated mode.
  *
  * Password hashes are generated here rather than committed. A hash in the
  * repository is a credential waiting to be lifted, and a bcrypt hash generated
@@ -22,6 +23,7 @@ import { resolveConnectionString } from './migrate.js';
  *   npm run db:seed     replace everything with demo data
  *   npm run db:menus    only add the vendor menu cards; nothing is deleted
  *   npm run db:activity add activity to existing demo accounts; nothing is deleted
+ *   npm run db:staff-orders add five staff accounts and 30 fixture orders
  */
 
 const SEEDS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'seeds');
@@ -29,6 +31,7 @@ const SEEDS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'seeds
 /** The one file that only adds rows, so it may run on a database in use. */
 const MENUS_FILE = '002_vendor_menus.sql';
 const ACTIVITY_FILE = '004_demo_activity_additive.sql';
+const STAFF_ORDERS_FILE = '005_staff_order_fixture_additive.sql';
 
 /** The documented development credentials. Never reuse these in production. */
 const DEMO_PASSWORDS = {
@@ -75,6 +78,32 @@ async function hashAll(): Promise<Record<string, string>> {
   };
 }
 
+/** Hash five one-time staff passwords supplied only through the environment. */
+async function hashFixtureStaffPasswords(cost: number): Promise<Record<string, string>> {
+  const environmentNames = [
+    'JU_MEAL_STAFF_ORDER_PASSWORD_1',
+    'JU_MEAL_STAFF_ORDER_PASSWORD_2',
+    'JU_MEAL_STAFF_ORDER_PASSWORD_3',
+    'JU_MEAL_STAFF_ORDER_PASSWORD_4',
+    'JU_MEAL_STAFF_ORDER_PASSWORD_5',
+  ] as const;
+  const passwords = environmentNames.map((name) => process.env[name]);
+
+  if (passwords.some((password) => !password || password.length < 12)) {
+    throw new Error(
+      `Set ${environmentNames.join(', ')} to five distinct temporary passwords of at least 12 characters.`,
+    );
+  }
+  if (new Set(passwords).size !== passwords.length) {
+    throw new Error('The five staff temporary passwords must be distinct.');
+  }
+
+  const hashes = await Promise.all(passwords.map((password) => bcrypt.hash(password!, cost)));
+  return Object.fromEntries(
+    hashes.map((hash, index) => [`staff_password_hash_${index + 1}`, hash]),
+  );
+}
+
 /** Wrap a value as a single-quoted SQL literal, doubling any quote it contains. */
 function sqlLiteral(value: string): string {
   return `'${value.replaceAll("'", "''")}'`;
@@ -91,11 +120,11 @@ function sqlLiteral(value: string): string {
 function substitute(sql: string, values: Record<string, string>): string {
   const names = Object.keys(values);
 
-  const result = sql.replace(/:([a-z_]+)\b/g, (match, token: string) =>
+  const result = sql.replace(/:([a-z_][a-z0-9_]*)\b/g, (match, token: string) =>
     names.includes(token) ? sqlLiteral(values[token] as string) : match,
   );
 
-  const leftover = /:[a-z_]+_hash\b/.exec(result);
+  const leftover = /:[a-z_][a-z0-9_]*_hash(?:_[a-z0-9_]+)?\b/.exec(result);
 
   if (leftover) {
     throw new Error(
@@ -107,7 +136,7 @@ function substitute(sql: string, values: Record<string, string>): string {
   return result;
 }
 
-type SeedMode = 'full' | 'menus' | 'activity';
+type SeedMode = 'full' | 'menus' | 'activity' | 'staffOrders';
 
 async function seed(mode: SeedMode): Promise<void> {
   const result = loadConfig();
@@ -129,9 +158,19 @@ async function seed(mode: SeedMode): Promise<void> {
   // through a transaction pooler such as Neon's pooled endpoint.
   const connectionString = resolveConnectionString(config);
 
-  // Seeding writes demo data into whatever database the connection string
-  // points at. A guard is cheap insurance against wiping the wrong one.
-  if (config.NODE_ENV === 'production' && mode !== 'menus') {
+  // Seeding writes data into whatever database the connection string points at.
+  // The narrowly scoped staff/order fixture requires an explicit opt-in in every
+  // environment, so an unset or mistaken NODE_ENV cannot enable it accidentally.
+  const explicitProductionFixtureOptIn =
+    mode === 'staffOrders' && process.env.JU_MEAL_ALLOW_LIVE_STAFF_ORDER_FIXTURE === '1';
+  if (mode === 'staffOrders' && !explicitProductionFixtureOptIn) {
+    console.error(
+      'Refusing to add staff/order fixtures without JU_MEAL_ALLOW_LIVE_STAFF_ORDER_FIXTURE=1.',
+    );
+    process.exitCode = 1;
+    return;
+  }
+  if (config.NODE_ENV === 'production' && mode !== 'menus' && mode !== 'staffOrders') {
     console.error(
       mode === 'activity'
         ? 'Refusing to add demo activity with NODE_ENV=production.'
@@ -154,8 +193,17 @@ async function seed(mode: SeedMode): Promise<void> {
       ? [MENUS_FILE]
       : mode === 'activity'
         ? [ACTIVITY_FILE]
-        : (await readdir(SEEDS_DIR)).filter((f) => f.endsWith('.sql')).sort();
-  const hashes = mode === 'full' ? await hashAll() : {};
+        : mode === 'staffOrders'
+          ? [STAFF_ORDERS_FILE]
+          : (await readdir(SEEDS_DIR))
+              .filter((f) => f.endsWith('.sql') && f !== STAFF_ORDERS_FILE)
+              .sort();
+  const hashes =
+    mode === 'full'
+      ? await hashAll()
+      : mode === 'staffOrders'
+        ? await hashFixtureStaffPasswords(config.BCRYPT_COST)
+        : {};
 
   const client = new Client({
     connectionString,
@@ -200,6 +248,13 @@ async function seed(mode: SeedMode): Promise<void> {
       return;
     }
 
+    if (mode === 'staffOrders') {
+      console.log(
+        '\nFive staff accounts and 30 fixture orders were added. Existing accounts, allocations, orders, and menus were not modified.',
+      );
+      return;
+    }
+
     console.log('\nSeed complete. All data is fictional demonstration data.');
     console.log('\nDemo accounts:');
     console.log(`  ADMIN    admin@juniv.edu    ${DEMO_PASSWORDS.admin}`);
@@ -216,12 +271,16 @@ async function seed(mode: SeedMode): Promise<void> {
 }
 
 const flags = process.argv.slice(2).filter((arg) => arg.startsWith('--'));
-const modeFlags = flags.filter((flag) => ['--menus-only', '--activity-only'].includes(flag));
+const modeFlags = flags.filter((flag) =>
+  ['--menus-only', '--activity-only', '--staff-orders-only'].includes(flag),
+);
 if (
-  flags.some((flag) => !['--menus-only', '--activity-only'].includes(flag)) ||
+  flags.some(
+    (flag) => !['--menus-only', '--activity-only', '--staff-orders-only'].includes(flag),
+  ) ||
   modeFlags.length > 1
 ) {
-  console.error('Usage: db:seed [--menus-only | --activity-only]');
+  console.error('Usage: db:seed [--menus-only | --activity-only | --staff-orders-only]');
   process.exitCode = 1;
 } else {
   const mode: SeedMode =
@@ -229,6 +288,8 @@ if (
       ? 'menus'
       : modeFlags[0] === '--activity-only'
         ? 'activity'
-        : 'full';
+        : modeFlags[0] === '--staff-orders-only'
+          ? 'staffOrders'
+          : 'full';
   await seed(mode);
 }
