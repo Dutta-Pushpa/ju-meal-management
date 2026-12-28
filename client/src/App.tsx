@@ -50,7 +50,7 @@ const NAVIGATION = [
     label: 'Monthly budget',
     icon: 'wallet',
     group: 3,
-    roles: ['STAFF', 'ADMIN'],
+    roles: ['ADMIN'],
   },
   { id: 'locations', label: 'Food locations', icon: 'pin', group: 3, roles: ['STAFF', 'ADMIN'] },
   { id: 'menus', label: 'Menus & prices', icon: 'book', group: 3, roles: ['STAFF', 'ADMIN'] },
@@ -319,7 +319,9 @@ export default function App() {
           {page === 'orders' && <OrdersPage token={token} />}
           {page === 'routine' && <RoutinePage token={token} user={user} />}
           {page === 'reports' && <ReportsPage token={token} user={user} />}
-          {page === 'monthly-budget' && <AdminBudget token={token} user={user} />}
+          {page === 'monthly-budget' && user.role === 'ADMIN' && (
+            <AdminBudget token={token} user={user} />
+          )}
           {page === 'locations' && <AdminLocations token={token} user={user} />}
           {page === 'menus' && <AdminMenus token={token} />}
           {page === 'users' && <AdminUsers token={token} sessionUser={user} />}
