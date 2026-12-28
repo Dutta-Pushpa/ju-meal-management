@@ -116,9 +116,10 @@ connection, so the first query after a quiet spell is slightly slower.
 | `npm run dev:client`        | Start the frontend                                                           |
 | `npm run db:migrate`        | Apply pending migrations                                                     |
 | `npm run db:migrate:status` | Show applied and pending migrations                                          |
-| `npm run db:seed`           | Delete everything, load demo data                                            |
+| `npm run db:seed`           | Delete everything, load base demo data (excludes the targeted staff fixture) |
 | `npm run db:menus`          | Add the vendor menus, delete nothing                                         |
 | `npm run db:activity`       | Add repeat-safe fictional activity to existing accounts; demo databases only |
+| `npm run db:staff-orders`   | Add five staff accounts and 30 reviewed orders; explicit opt-in required     |
 | `npm test`                  | Unit and integration tests                                                   |
 | `npm run test:client`       | Client logic tests (no database)                                             |
 | `npm run test:watch`        | Same, in watch mode                                                          |
@@ -130,6 +131,36 @@ connection, so the first query after a quiet spell is slightly slower.
 | `npm run lint`              | Lint the workspace                                                           |
 | `npm run typecheck`         | Type-check in strict mode                                                    |
 | `npm run format`            | Format the codebase                                                          |
+
+### Targeted staff/order fixture
+
+`npm run db:staff-orders` adds five fictional staff accounts and three orders
+for each of ten existing teachers. It resolves menu items by location, name, and
+reviewed price, then fails closed if a match is missing or ambiguous. It never
+changes menus, pre-existing accounts, or budget allocations. The fixture
+contains twenty delivered orders and ten cancelled orders; cancellations are
+refunded, so the net debit is the delivered-order total. No fixture order is
+left awaiting staff action. The broad `npm run db:seed` and its integration
+test harness deliberately exclude this targeted fixture.
+
+Each staff password must be supplied at run time through the distinct
+`JU_MEAL_STAFF_ORDER_PASSWORD_1` through `JU_MEAL_STAFF_ORDER_PASSWORD_5`
+environment variables. Each must be at least 12 characters. The seed generates
+bcrypt hashes on demand, never logs or commits the plaintext passwords, and
+sets `must_change_password` so each account replaces its temporary password at
+first sign-in. The sample aliases use the reserved `example.com` domain and do
+not receive email.
+
+The targeted command refuses to run in **any** environment unless
+`JU_MEAL_ALLOW_LIVE_STAFF_ORDER_FIXTURE=1` is explicitly set. This is a separate,
+narrow opt-in; `NODE_ENV=production` alone does not enable it, and the broad
+seed/activity modes remain blocked in production. Review the connection target
+before using the opt-in, never commit the five password environment variables,
+and do not share the temporary passwords through email because the aliases use
+the reserved `example.com` domain. The fixture runs in one transaction and rolls
+back if teachers, staff identities, menu items, or existing fixture rows differ
+from the reviewed plan. Integration tests exercise the fixture only against the
+dedicated `_test` database.
 
 ## Testing layers
 
