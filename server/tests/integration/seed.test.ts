@@ -29,7 +29,10 @@ async function runSeed(includeActivity = true): Promise<void> {
   const literal = (value: string): string => `'${value.replaceAll("'", "''")}'`;
   const files = (await readdir(SEEDS_DIR))
     .filter(
-      (f) => f.endsWith('.sql') && (includeActivity || f !== '004_demo_activity_additive.sql'),
+      (f) =>
+        f.endsWith('.sql') &&
+        f !== '005_staff_order_fixture_additive.sql' &&
+        (includeActivity || f !== '004_demo_activity_additive.sql'),
     )
     .sort();
   for (const file of files) {
@@ -41,6 +44,24 @@ async function runSeed(includeActivity = true): Promise<void> {
         .replace(/:teacher_password_hash\b/g, literal(teacher)),
     );
   }
+}
+
+/** Run only in the dedicated _test database, with test-only temporary passwords. */
+async function runStaffOrderFixture(): Promise<void> {
+  getPool();
+  const cost = 4;
+  const passwords = Array.from(
+    { length: 5 },
+    (_, index) => `Fixture-only-temporary-password-${index + 1}!`,
+  );
+  const hashes = await Promise.all(passwords.map((password) => bcrypt.hash(password, cost)));
+  const literal = (value: string): string => `'${value.replaceAll("'", "''")}'`;
+  const sql = await readFile(path.join(SEEDS_DIR, '005_staff_order_fixture_additive.sql'), 'utf8');
+  const withHashes = sql.replace(/:staff_password_hash_([1-5])\b/g, (match, slot: string) => {
+    const hash = hashes[Number(slot) - 1];
+    return hash ? literal(hash) : match;
+  });
+  await query(withHashes);
 }
 
 beforeAll(async () => {
@@ -366,6 +387,166 @@ describe('seed data', () => {
               SELECT 1 FROM order_items i WHERE i.order_id = o.id AND i.status = 'COLLECTED')))
     `);
     expect(Number(badTransitions[0]?.count)).toBe(0);
+  });
+
+  it('adds exactly five staff and 30 repeat-safe orders without changing menus or allocations', async () => {
+    // The base demo seed offsets some vendor prices and marks one Chattor dish
+    // sold out; use reviewed live values in this disposable test database only.
+    await query(`
+      UPDATE menu_items m
+      SET price_minor = p.price_minor, is_available = true
+      FROM food_locations l
+      JOIN (VALUES
+        ('Cafeteria', '১ প্লেট ভাত', 1000),
+        ('Cafeteria', 'মুরগির মাংস (ঝাল ফ্রাই)', 5000),
+        ('Cafeteria', 'লাল শাক', 2000),
+        ('Cafeteria', 'হাফ প্লেট ভাত', 500),
+        ('Cafeteria', 'রুই মাছ', 5000),
+        ('Cafeteria', 'ডাল বড়া', 1000),
+        ('Chattor', '১ প্লেট ভাত', 1000),
+        ('Chattor', 'রুই মাছ', 5000),
+        ('Chattor', 'ঘন ডাল', 1500),
+        ('Chattor', 'মুরগির মাংস (ডাল)', 5000),
+        ('Chattor', 'আলু ভর্তা', 1000)
+      ) AS p(location_name, item_name, price_minor) ON true
+      WHERE m.food_location_id = l.id
+        AND l.name = p.location_name
+        AND m.name = p.item_name
+    `);
+    const alignedMenuCount = await query<{ count: string }>(`
+      SELECT count(*)::text AS count
+      FROM menu_items m JOIN food_locations l ON l.id = m.food_location_id
+      JOIN (VALUES
+        ('Cafeteria', '১ প্লেট ভাত', 1000),
+        ('Cafeteria', 'মুরগির মাংস (ঝাল ফ্রাই)', 5000),
+        ('Cafeteria', 'লাল শাক', 2000),
+        ('Cafeteria', 'হাফ প্লেট ভাত', 500),
+        ('Cafeteria', 'রুই মাছ', 5000),
+        ('Cafeteria', 'ডাল বড়া', 1000),
+        ('Chattor', '১ প্লেট ভাত', 1000),
+        ('Chattor', 'রুই মাছ', 5000),
+        ('Chattor', 'ঘন ডাল', 1500),
+        ('Chattor', 'মুরগির মাংস (ডাল)', 5000),
+        ('Chattor', 'আলু ভর্তা', 1000)
+      ) AS p(location_name, item_name, price_minor)
+        ON p.location_name = l.name AND p.item_name = m.name
+      WHERE m.price_minor = p.price_minor AND m.is_active AND m.is_available
+    `);
+    expect(Number(alignedMenuCount[0]?.count)).toBe(11);
+
+    const menusBefore = await query(
+      `SELECT id, food_location_id, name, price_minor, is_available, is_active
+       FROM menu_items ORDER BY id`,
+    );
+    const allocationsBefore = await query(
+      `SELECT teacher_id, year, month, allocated_minor, carried_forward_minor
+       FROM budget_monthly_allocations ORDER BY teacher_id, year, month`,
+    );
+    const before = await Promise.all(
+      ['users', 'orders', 'order_items', 'budget_ledger', 'order_status_events', 'audit_logs'].map(
+        (table) => count(table),
+      ),
+    );
+
+    await runStaffOrderFixture();
+
+    const afterFirstRun = await Promise.all(
+      ['users', 'orders', 'order_items', 'budget_ledger', 'order_status_events', 'audit_logs'].map(
+        (table) => count(table),
+      ),
+    );
+    expect(afterFirstRun[0]).toBe(before[0]! + 5);
+    expect(afterFirstRun[1]).toBe(before[1]! + 30);
+    expect(afterFirstRun[2]).toBe(before[2]! + 84);
+    expect(afterFirstRun[3]).toBe(before[3]! + 40);
+
+    const staff = await query<{
+      full_name: string;
+      email: string;
+      role: string;
+      is_active: boolean;
+      must_change_password: boolean;
+      password_hash: string;
+    }>(`
+      SELECT full_name, email, role, is_active, must_change_password, password_hash
+      FROM users WHERE email LIKE '%.staff@example.com' ORDER BY email
+    `);
+    expect(staff).toHaveLength(5);
+    expect(staff.every((row) => row.role === 'STAFF' && row.is_active)).toBe(true);
+    expect(staff.every((row) => row.must_change_password)).toBe(true);
+    expect(staff.every((row) => /^\$2[aby]\$\d{2}\$/.test(row.password_hash))).toBe(true);
+    expect(staff.map((row) => row.full_name).sort()).toEqual([
+      'Farhan Kabir',
+      'Imran Chowdhury',
+      'Nabila Hossain',
+      'Rifat Sultana',
+      'Sadia Rahman',
+    ]);
+
+    const fixtureOrders = await query<{
+      order_count: string;
+      delivered_count: string;
+      cancelled_count: string;
+      gross_minor: string;
+      cancelled_minor: string;
+      net_ledger_minor: string;
+      pending_queue_count: string;
+      item_count: string;
+    }>(`
+      SELECT count(*)::text AS order_count,
+             count(*) FILTER (WHERE o.status = 'DELIVERED')::text AS delivered_count,
+             count(*) FILTER (WHERE o.status = 'CANCELLED')::text AS cancelled_count,
+             sum(o.total_minor)::text AS gross_minor,
+             sum(o.total_minor) FILTER (WHERE o.status = 'CANCELLED')::text AS cancelled_minor,
+             (SELECT sum(l.amount_minor)::text FROM budget_ledger l
+               WHERE l.order_id IN (SELECT id FROM orders WHERE idempotency_key LIKE 'ju-meal-staff-order-fixture-v1:%')
+                 AND l.entry_type IN ('debit', 'refund')) AS net_ledger_minor,
+             count(*) FILTER (WHERE o.status IN ('PENDING', 'ACCEPTED', 'CONFIRMED', 'COLLECTED'))::text AS pending_queue_count,
+             (SELECT count(*)::text FROM order_items i
+               WHERE i.order_id IN (SELECT id FROM orders WHERE idempotency_key LIKE 'ju-meal-staff-order-fixture-v1:%')) AS item_count
+      FROM orders o WHERE o.idempotency_key LIKE 'ju-meal-staff-order-fixture-v1:%'
+    `);
+    expect(fixtureOrders[0]).toEqual({
+      order_count: '30',
+      delivered_count: '20',
+      cancelled_count: '10',
+      gross_minor: '240600',
+      cancelled_minor: '80200',
+      net_ledger_minor: '-160400',
+      pending_queue_count: '0',
+      item_count: '84',
+    });
+
+    const teacherOrderCounts = await query<{ teacher_count: string; correct_count: string }>(`
+      SELECT count(*)::text AS teacher_count,
+             count(*) FILTER (WHERE order_count = 3)::text AS correct_count
+      FROM (
+        SELECT teacher_id, count(*) AS order_count FROM orders
+        WHERE idempotency_key LIKE 'ju-meal-staff-order-fixture-v1:%'
+        GROUP BY teacher_id
+      ) per_teacher
+    `);
+    expect(teacherOrderCounts[0]).toEqual({ teacher_count: '10', correct_count: '10' });
+    expect(
+      await query(
+        `SELECT id, food_location_id, name, price_minor, is_available, is_active
+         FROM menu_items ORDER BY id`,
+      ),
+    ).toEqual(menusBefore);
+    expect(
+      await query(
+        `SELECT teacher_id, year, month, allocated_minor, carried_forward_minor
+         FROM budget_monthly_allocations ORDER BY teacher_id, year, month`,
+      ),
+    ).toEqual(allocationsBefore);
+
+    await runStaffOrderFixture();
+    const afterSecondRun = await Promise.all(
+      ['users', 'orders', 'order_items', 'budget_ledger', 'order_status_events', 'audit_logs'].map(
+        (table) => count(table),
+      ),
+    );
+    expect(afterSecondRun).toEqual(afterFirstRun);
   });
 
   it('preserves migration history across a seed', async () => {
