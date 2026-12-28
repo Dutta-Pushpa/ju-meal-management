@@ -48,6 +48,7 @@ function previousOrder(): Order {
     foodLocations: [prantik, gerua],
     status: 'DELIVERED',
     total: { amountMinor: 20_000, amountFormatted: '' },
+    cancellation: null,
     confirmedAt: '2091-01-10T05:00:00Z',
     items: [
       {

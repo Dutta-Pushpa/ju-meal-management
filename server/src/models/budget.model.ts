@@ -20,7 +20,8 @@ export interface BudgetEntryRow {
   amount_minor: number;
   order_id?: number | null;
   reason: string | null;
-  created_by: number;
+  /** Null when the system made the entry. */
+  created_by: number | null;
   created_at: Date;
 }
 

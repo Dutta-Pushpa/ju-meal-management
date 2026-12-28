@@ -42,6 +42,12 @@ These decisions are settled. Code and interface both enforce them.
   delivery. The cost of a dish that was not available is set to `0`.
 - Only the difference is taken from, or returned to, the teacher's balance. The
   food has been bought, so this may take the balance below zero.
+- An order that is **not marked as delivered by midnight** of its day, in Dhaka, is
+  **cancelled automatically** and its full current cost returned, even if it was
+  already collected. It cannot be delivered afterwards. If the meal was in fact
+  handed over, an administrator corrects the balance with a reason.
+- This applies to orders from the day the rule was installed (migration `0006`).
+  Older open orders are left for staff to deliver or cancel.
 - A cancelled order is retained for reporting. It is never deleted.
 
 ### P4 — Budget

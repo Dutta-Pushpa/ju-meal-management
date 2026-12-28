@@ -1,4 +1,4 @@
-import type { CreatedOrder, OrderItemRow } from '../models/order.model.js';
+import type { CancellationRow, CreatedOrder, OrderItemRow } from '../models/order.model.js';
 import { presentMoney } from '../utils/money.js';
 
 /** Every location the dishes come from, once, in the order they were chosen. */
@@ -6,6 +6,16 @@ export function presentLocations(items: OrderItemRow[]): Array<{ id: number; nam
   return [...new Map(items.map((item) => [item.food_location_id, item.location_name]))].map(
     ([id, name]) => ({ id, name }),
   );
+}
+
+export function presentCancellation(order: CancellationRow) {
+  if (!order.cancelled_at) return null;
+  return {
+    at: order.cancelled_at.toISOString(),
+    reason: order.cancel_reason,
+    /** Not delivered on its day, so nobody cancelled it by hand. */
+    automatic: order.cancelled_automatically,
+  };
 }
 
 export function presentOrder(order: CreatedOrder, items: OrderItemRow[]) {
@@ -28,5 +38,6 @@ export function presentOrder(order: CreatedOrder, items: OrderItemRow[]) {
       foodLocation: { id: item.food_location_id, name: item.location_name },
     })),
     confirmedAt: order.confirmed_at.toISOString(),
+    cancellation: presentCancellation(order),
   };
 }

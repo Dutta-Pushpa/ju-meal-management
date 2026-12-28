@@ -525,6 +525,16 @@ actor, timestamp, and required reason. Only confirmed orders of which nothing ha
 been collected can be cancelled;
 repeated cancellation attempts receive `422 INVALID_STATUS_TRANSITION`.
 
+### Undelivered orders
+
+No request is involved: the server cancels and refunds orders that are not
+`DELIVERED` when their day ends in Dhaka. It checks just after midnight, every ten
+minutes, and when it starts. The refund goes to the month the order was charged
+to and has `createdBy: null`; the audit action is `order.cancelled_automatically`.
+
+Every order carries `cancellation`: `null`, or
+`{ "at": "...", "reason": "...", "automatic": true }`.
+
 ## Staff operations
 
 All endpoints in this group reject `TEACHER` with `403 FORBIDDEN`.

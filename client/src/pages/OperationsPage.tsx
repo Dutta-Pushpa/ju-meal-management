@@ -90,7 +90,7 @@ export function OperationsPage({ token, user }: { token: string; user: User }) {
     <>
       <PageHeader
         title={date === today ? 'Today’s deliveries' : date ? longDate(date) : 'Choose a day'}
-        description="Collect the meals at each location, then mark each one when it is delivered."
+        description="Collect the meals at each location, then mark each one when it is delivered. Orders not marked by midnight are cancelled and refunded."
         action={
           <div className="button-row">
             {date !== today && (

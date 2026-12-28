@@ -161,7 +161,9 @@ export async function truncateAll(): Promise<void> {
       ('negative_balance_allowed', 'true',
        'Whether one order may exceed the balance. The next one has to wait until the balance is no longer below zero.'),
       ('max_debt_minor', '0',
-       'How far below zero that order may take the balance, in minor units. Zero means no limit.')
+       'How far below zero that order may take the balance, in minor units. Zero means no limit.'),
+      ('auto_cancel_from', to_jsonb(to_char(now() AT TIME ZONE 'Asia/Dhaka', 'YYYY-MM-DD')),
+       'Orders for this day and later are cancelled and refunded when they are not delivered by the end of their day.')
     ON CONFLICT (key) DO NOTHING
   `);
 }

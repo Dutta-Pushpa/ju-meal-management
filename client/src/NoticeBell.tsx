@@ -26,6 +26,7 @@ async function loadNotices(token: string, user: User): Promise<Notice[]> {
     return teacherNotices({
       budget,
       requests,
+      recentOrders: orders,
       todaysOrders: orders.filter((order) => order.orderDate === today),
       clock: dhakaClock(),
       orderBy: deadlines.orderBy,

@@ -1,5 +1,10 @@
 import type { Queryable } from '../db/pool.js';
-import { ORDER_ITEM_COLUMNS, type OrderItemRow } from './order.model.js';
+import {
+  CANCELLATION_COLUMNS,
+  ORDER_ITEM_COLUMNS,
+  type CancellationRow,
+  type OrderItemRow,
+} from './order.model.js';
 
 export interface StaffOrderFilters {
   from: string;
@@ -12,7 +17,7 @@ export interface StaffOrderFilters {
   teacherId?: number | undefined;
 }
 
-export interface StaffOrderRow {
+export interface StaffOrderRow extends CancellationRow {
   id: number;
   teacher_id: number;
   teacher_name: string;
@@ -214,7 +219,7 @@ export async function listStaffOrders(
   const { rows } = await db.query<StaffOrderRow>(
     `SELECT o.id, o.teacher_id, u.full_name AS teacher_name,
             to_char(o.order_date, 'YYYY-MM-DD') AS order_date,
-            o.status, o.total_minor, o.confirmed_at,
+            o.status, o.total_minor, o.confirmed_at, ${CANCELLATION_COLUMNS},
             o.alternative_item_name, o.alternative_unit_price_minor,
             o.delivery_confirmed_at AS delivered_at, deliverer.full_name AS delivered_by_name,
             COALESCE((SELECT sum(i.line_total_minor) FROM order_items i WHERE i.order_id = o.id),

@@ -62,6 +62,14 @@ export interface Order {
   total: Money;
   items: OrderItem[];
   confirmedAt: string;
+  cancellation: Cancellation | null;
+}
+/** When and why an order was cancelled. */
+export interface Cancellation {
+  at: string;
+  reason: string | null;
+  /** It was not delivered on its day, so nobody cancelled it by hand. */
+  automatic: boolean;
 }
 export interface BudgetSummary {
   year: number;
@@ -89,7 +97,7 @@ export interface LedgerEntry {
   amount: Money;
   orderId: number | null;
   reason: string | null;
-  createdBy: number;
+  createdBy: number | null;
   createdAt: string;
 }
 export interface StaffOrder {
@@ -109,6 +117,7 @@ export interface StaffOrder {
   confirmedAt: string;
   deliveredAt: string | null;
   deliveredBy: string | null;
+  cancellation: Cancellation | null;
 }
 interface Progress {
   toCollect: number;

@@ -243,6 +243,13 @@ export function OrdersPage({ token }: { token: string }) {
                     </td>
                     <td>
                       <StatusPill status={order.status} />
+                      {order.cancellation && (
+                        <small className="table-subtitle">
+                          {order.cancellation.automatic
+                            ? 'Not delivered, money returned'
+                            : order.cancellation.reason}
+                        </small>
+                      )}
                       {order.deliveredAt && (
                         <small className="table-subtitle">
                           {dhakaTime(order.deliveredAt)}
