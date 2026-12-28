@@ -267,7 +267,7 @@ SELECT p.*, o.id AS order_id,
        actors.staff_id
 FROM fixture_order_plan p
 JOIN orders o ON o.teacher_id = p.teacher_id AND o.idempotency_key = p.idempotency_key
-JOIN fixture_order_totals totals USING (idempotency_key)
+JOIN fixture_order_totals totals ON totals.idempotency_key = p.idempotency_key
 LEFT JOIN fixture_order_staff actors
   ON actors.teacher_id = p.teacher_id AND actors.order_slot = p.order_slot;
 
