@@ -21,6 +21,7 @@ function teacher(balance: number, change: Partial<Parameters<typeof teacherNotic
   return teacherNotices({
     budget,
     todaysOrders: [],
+    recentOrders: [],
     requests: [],
     clock: '09:00',
     orderBy: '12:30',
@@ -47,6 +48,22 @@ void test('the deadline is announced in its last hour, unless something is order
     'deadline',
   ]);
   assert.deepEqual(teacher(500, { todaysOrders: [order('COLLECTED')] }), ['order-7']);
+});
+
+void test('a teacher hears when an order was not delivered and the money came back', () => {
+  const order = (id: number, at: string, automatic: boolean) =>
+    ({ id, total: taka(80), cancellation: { at, reason: null, automatic } }) as Order;
+  assert.deepEqual(
+    teacher(500, {
+      recentOrders: [
+        order(1, '2026-12-24T18:00:01Z', true),
+        order(2, '2026-12-20T18:00:01Z', true),
+        order(3, '2026-12-24T18:00:01Z', false),
+        { id: 4, cancellation: null } as Order,
+      ],
+    }),
+    ['undelivered-1'],
+  );
 });
 
 void test('a decision is news for three days', () => {

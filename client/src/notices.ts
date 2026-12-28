@@ -24,7 +24,7 @@ export interface Notice {
 
 /** Balances below this (100 taka) are low. */
 export const LOW_BALANCE_MINOR = 10_000;
-/** A decision on a request stays news for this long. */
+/** A decision on a request, or a refund, stays news for this long. */
 const NEWS_MS = 3 * 24 * 60 * 60 * 1000;
 
 export function minutesUntil(clock: string, deadline: string): number {
@@ -45,6 +45,7 @@ export function duration(minutes: number): string {
 export function teacherNotices({
   budget,
   todaysOrders,
+  recentOrders,
   requests,
   clock,
   orderBy,
@@ -52,6 +53,7 @@ export function teacherNotices({
 }: {
   budget: BudgetSummary;
   todaysOrders: Order[];
+  recentOrders: Order[];
   requests: BudgetRequest[];
   /** `HH:mm` in Dhaka. */
   clock: string;
@@ -102,6 +104,16 @@ export function teacherNotices({
       view: 'my-orders',
     });
   }
+  for (const { id, total, cancellation } of recentOrders) {
+    if (!cancellation?.automatic || now - Date.parse(cancellation.at) > NEWS_MS) continue;
+    notices.push({
+      id: `undelivered-${id}`,
+      tone: 'info',
+      title: `Order #${id} was not delivered`,
+      detail: `It was cancelled and ${money(total.amountMinor)} is back in your balance.`,
+      view: 'my-orders',
+    });
+  }
   for (const request of requests) {
     if (!request.decidedAt || now - Date.parse(request.decidedAt) > NEWS_MS) continue;
     notices.push({
@@ -145,7 +157,7 @@ export function deliveryNotices({
       id: 'open',
       tone: 'warning',
       title: `${count(open, 'order')} still open today`,
-      detail: `${toCollect} to collect, ${toDeliver} to deliver.`,
+      detail: `${toCollect} to collect, ${toDeliver} to deliver. Those not marked as delivered by midnight are cancelled and refunded.`,
       view: 'operations',
       badge: open,
     });

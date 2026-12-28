@@ -1,6 +1,6 @@
 import type { StaffOrderItemRow, StaffOrderRow } from '../models/staff-order.model.js';
 import type { getGroupedStaffOrders } from '../services/staff-order.service.js';
-import { presentLocations } from './order.view.js';
+import { presentCancellation, presentLocations } from './order.view.js';
 import { presentMoney } from '../utils/money.js';
 
 export function presentStaffOrder(row: StaffOrderRow, items: StaffOrderItemRow[]) {
@@ -33,6 +33,7 @@ export function presentStaffOrder(row: StaffOrderRow, items: StaffOrderItemRow[]
     confirmedAt: row.confirmed_at.toISOString(),
     deliveredAt: row.delivered_at?.toISOString() ?? null,
     deliveredBy: row.delivered_by_name,
+    cancellation: presentCancellation(row),
   };
 }
 

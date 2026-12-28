@@ -3,6 +3,7 @@ import { config as loadDotenv } from 'dotenv';
 import { createApp } from './app.js';
 import { loadConfig } from './config/env.js';
 import { createPool, type Database } from './db/pool.js';
+import { startOrderExpiry } from './services/order-expiry.service.js';
 import { createLogger } from './utils/logger.js';
 
 // Load .env before anything reads configuration. Kept in the entry point rather
@@ -76,6 +77,8 @@ async function main(): Promise<void> {
     process.exitCode = 1;
   });
 
+  const stopOrderExpiry = startOrderExpiry(db, logger);
+
   let shuttingDown = false;
 
   const shutdown = (signal: string) => {
@@ -85,6 +88,7 @@ async function main(): Promise<void> {
     shuttingDown = true;
 
     logger.info({ signal }, 'shutting down');
+    stopOrderExpiry();
 
     // Stop accepting connections first, then close the pool. Reversing the
     // order would reject requests that are already in flight.

@@ -385,7 +385,8 @@ Configuration an administrator may change without a deployment.
 | `updated_at`  | `timestamptz` |                                 |
 
 Keys: `order_placement_deadline`, `order_cancellation_deadline`,
-`negative_balance_allowed` and `max_debt_minor`. See the
+`negative_balance_allowed` and `max_debt_minor`. `auto_cancel_from` is the first day
+whose undelivered orders are cancelled automatically; it is not on the settings page. See the
 settings section of [api.md](api.md) for what they do.
 
 ## What the database enforces, and what it cannot
@@ -449,7 +450,8 @@ There is no ORM, so `db/migrate.ts` implements migrations directly.
 
 - Migrations are numbered SQL files in `db/migrations/`, applied in filename
   order: `0001_single_schema.sql`, `0003_delivery_routine_and_topups.sql`,
-  `0004_user_phone.sql`, then `0005_mixed_orders_and_overdraft.sql`.
+  `0004_user_phone.sql`, `0005_mixed_orders_and_overdraft.sql`, then
+  `0006_cancel_undelivered_orders.sql`.
   There is no `0002` here: a shared database records one from a branch that was
   never merged, and `0003` brings both kinds of database to the same schema.
 - Each file runs inside a transaction and is recorded in `schema_migrations`

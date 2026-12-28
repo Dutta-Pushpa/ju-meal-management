@@ -235,7 +235,7 @@ export async function cancelOrder(
       reason,
       actorId: input.actorId,
     });
-    await orders.insertCancelledEvent(tx, order.id, input.actorId, reason);
+    await orders.insertCancelledEvent(tx, order.id, order.status, input.actorId, reason);
     if (staffOverride) {
       await writeAudit(tx, {
         actorUserId: input.actorId,

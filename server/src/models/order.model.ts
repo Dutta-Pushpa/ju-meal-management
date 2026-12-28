@@ -13,13 +13,30 @@ export interface PricedMenuItem {
   price_minor: number;
 }
 
-export interface CreatedOrder {
+export interface CreatedOrder extends CancellationRow {
   id: number;
   order_date: string;
   status: 'PENDING' | 'ACCEPTED' | 'CONFIRMED' | 'COLLECTED' | 'DELIVERED' | 'CANCELLED';
   total_minor: number;
   confirmed_at: Date;
 }
+
+/** How an order came to be cancelled; all empty for any other order. */
+export interface CancellationRow {
+  cancelled_at: Date | null;
+  cancel_reason: string | null;
+  /** Nobody cancelled it: it was not delivered on its day. */
+  cancelled_automatically: boolean;
+}
+
+/** Columns of a {@link CancellationRow}, for a query on `orders o`. */
+export const CANCELLATION_COLUMNS = `
+  o.cancelled_at,
+  (SELECT e.note FROM order_status_events e
+    WHERE e.order_id = o.id AND e.new_status = 'CANCELLED' LIMIT 1) AS cancel_reason,
+  EXISTS (SELECT 1 FROM order_status_events e
+    WHERE e.order_id = o.id AND e.new_status = 'CANCELLED'
+      AND e.changed_by IS NULL) AS cancelled_automatically`;
 
 export interface OrderReadRow extends CreatedOrder {
   teacher_id: number;
@@ -286,7 +303,7 @@ export async function insertConfirmedEvent(
 export async function findOrder(db: Queryable, orderId: number): Promise<CreatedOrder | undefined> {
   const { rows } = await db.query<CreatedOrder>(
     `SELECT o.id, to_char(o.order_date, 'YYYY-MM-DD') AS order_date,
-            o.status, o.total_minor, o.confirmed_at
+            o.status, o.total_minor, o.confirmed_at, ${CANCELLATION_COLUMNS}
        FROM orders o WHERE o.id = $1`,
     [orderId],
   );
@@ -310,7 +327,7 @@ export async function findTeacherOrder(
 ): Promise<OrderReadRow | undefined> {
   const { rows } = await db.query<OrderReadRow>(
     `SELECT o.id, o.teacher_id, to_char(o.order_date, 'YYYY-MM-DD') AS order_date,
-            o.status, o.total_minor, o.confirmed_at
+            o.status, o.total_minor, o.confirmed_at, ${CANCELLATION_COLUMNS}
        FROM orders o
       WHERE o.id = $1 AND o.teacher_id = $2`,
     [orderId, teacherId],
@@ -350,7 +367,7 @@ export async function listTeacherOrders(
 ): Promise<OrderReadRow[]> {
   const { rows } = await db.query<OrderReadRow>(
     `SELECT o.id, o.teacher_id, to_char(o.order_date, 'YYYY-MM-DD') AS order_date,
-            o.status, o.total_minor, o.confirmed_at
+            o.status, o.total_minor, o.confirmed_at, ${CANCELLATION_COLUMNS}
        FROM orders o
       WHERE o.teacher_id = $1
         AND ($2::date IS NULL OR o.order_date = $2::date)
@@ -389,7 +406,7 @@ export async function lockOrderForCancellation(
 ): Promise<OrderReadRow | undefined> {
   const { rows } = await db.query<OrderReadRow>(
     `SELECT o.id, o.teacher_id, to_char(o.order_date, 'YYYY-MM-DD') AS order_date,
-            o.status, o.total_minor, o.confirmed_at
+            o.status, o.total_minor, o.confirmed_at, ${CANCELLATION_COLUMNS}
        FROM orders o
       WHERE o.id = $1 FOR UPDATE OF o`,
     [orderId],
@@ -419,10 +436,27 @@ export async function findOrderDebitRecord(
   return rows[0];
 }
 
+/**
+ * Orders of past days that are neither delivered nor cancelled, from the day
+ * the rule began. Without that day nothing is cancelled.
+ */
+export async function listUndeliveredOrderIds(db: Queryable, today: string): Promise<number[]> {
+  const { rows } = await db.query<{ id: number }>(
+    `SELECT id FROM orders
+      WHERE status IN ('CONFIRMED', 'COLLECTED')
+        AND order_date < $1::date
+        AND order_date >= (SELECT (value #>> '{}')::date FROM app_settings
+                            WHERE key = 'auto_cancel_from')
+      ORDER BY id`,
+    [today],
+  );
+  return rows.map((row) => row.id);
+}
+
 export async function cancelOrder(db: Queryable, orderId: number): Promise<void> {
   await db.query(
     `UPDATE orders SET status = 'CANCELLED', cancelled_at = now()
-      WHERE id = $1 AND status IN ('PENDING', 'ACCEPTED', 'CONFIRMED')`,
+      WHERE id = $1 AND status IN ('PENDING', 'ACCEPTED', 'CONFIRMED', 'COLLECTED')`,
     [orderId],
   );
 }
@@ -437,7 +471,8 @@ export async function insertRefund(
     orderId: number;
     amountMinor: number;
     reason: string;
-    actorId: number;
+    /** Null when the system did it. */
+    actorId: number | null;
   },
 ): Promise<void> {
   await db.query(
@@ -460,12 +495,14 @@ export async function insertRefund(
 export async function insertCancelledEvent(
   db: Queryable,
   orderId: number,
-  actorId: number,
+  oldStatus: string,
+  /** Null when the system did it. */
+  actorId: number | null,
   reason: string,
 ): Promise<void> {
   await db.query(
     `INSERT INTO order_status_events (order_id, old_status, new_status, changed_by, note)
-     VALUES ($1, 'CONFIRMED', 'CANCELLED', $2, $3)`,
-    [orderId, actorId, reason],
+     VALUES ($1, $2, 'CANCELLED', $3, $4)`,
+    [orderId, oldStatus, actorId, reason],
   );
 }

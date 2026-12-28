@@ -344,6 +344,9 @@ function OrderTable({ orders, action }: { orders: Order[]; action?: (order: Orde
             </td>
             <td>
               <StatusPill status={order.status} forTeacher />
+              {order.cancellation?.automatic && (
+                <small className="table-subtitle">Not delivered, money returned</small>
+              )}
             </td>
             <td className="align-right cell-strong" data-label="Total">
               {money(order.total.amountMinor)}
@@ -1094,7 +1097,7 @@ export function TeacherOrders({ token }: { token: string }) {
         title="My orders"
         description={
           deadlines.data
-            ? `An order can be cancelled until ${deadlines.data.cancelBy} on its day.`
+            ? `An order can be cancelled until ${deadlines.data.cancelBy} on its day. If it is not delivered that day, it is cancelled and the money returned.`
             : undefined
         }
         action={
