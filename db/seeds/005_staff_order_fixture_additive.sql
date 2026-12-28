@@ -14,11 +14,11 @@
 
 CREATE TEMP TABLE fixture_staff_plan ON COMMIT DROP AS
 SELECT * FROM (VALUES
-  ('Nabila Hossain', 'nabila.hossain.staff@example.com', :staff_password_hash_1, '01700-000006'),
-  ('Farhan Kabir', 'farhan.kabir.staff@example.com', :staff_password_hash_2, '01700-000007'),
-  ('Sadia Rahman', 'sadia.rahman.staff@example.com', :staff_password_hash_3, '01700-000008'),
-  ('Imran Chowdhury', 'imran.chowdhury.staff@example.com', :staff_password_hash_4, '01700-000009'),
-  ('Rifat Sultana', 'rifat.sultana.staff@example.com', :staff_password_hash_5, '01700-000010')
+  ('Nabila Hossain', 'nabila.hossain.staff@example.com', :staff_password_hash_1, '01715-392846'),
+  ('Farhan Kabir', 'farhan.kabir.staff@example.com', :staff_password_hash_2, '01826-741593'),
+  ('Sadia Rahman', 'sadia.rahman.staff@example.com', :staff_password_hash_3, '01914-863275'),
+  ('Imran Chowdhury', 'imran.chowdhury.staff@example.com', :staff_password_hash_4, '01642-519738'),
+  ('Rifat Sultana', 'rifat.sultana.staff@example.com', :staff_password_hash_5, '01309-684251')
 ) AS s(full_name, email, password_hash, phone);
 
 CREATE TEMP TABLE fixture_teacher_plan ON COMMIT DROP AS
