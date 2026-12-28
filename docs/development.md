@@ -201,9 +201,11 @@ database whose name does not end in `_test`.
 
 ## Postman collections
 
-Five collections in `postman/collections` test the API from the outside. How to
-run them in Postman and with Newman, what they check before and after each
-request, and which lab task each one covers is in
+The original five phase collections in `postman/collections` test the API from the outside
+and remain the CI/Newman entry points. Seven additional focused collections are
+provided for CRUD, RBAC, authentication/authorization, rate limiting, CORS,
+Helmet headers, and read-only load testing. How to run them in Postman, what
+they check before and after each request, and which lab task each one covers is in
 [postman/README.md](../postman/README.md).
 
 ```bash
