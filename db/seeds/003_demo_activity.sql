@@ -12,7 +12,7 @@
 -- ---------------------------------------------------------------------------
 -- People. The new staff share the demo staff password.
 -- ---------------------------------------------------------------------------
-UPDATE users SET phone = '01700-000001' WHERE email = 'staff@juniv.edu';
+UPDATE users SET phone = '01712-483921' WHERE email = 'staff@juniv.edu';
 UPDATE users SET phone = '01700-000010' WHERE email = 'admin@juniv.edu';
 UPDATE users SET phone = '01700-000020' WHERE email = 'teacher@juniv.edu';
 
@@ -20,10 +20,10 @@ INSERT INTO users
   (full_name, email, password_hash, role, designation, phone, is_active, must_change_password)
 SELECT v.full_name, v.email, u.password_hash, v.role, v.designation, v.phone, v.is_active, v.must_change
 FROM (VALUES
-  ('Abdul Karim',   'abdul.karim@juniv.edu',   'STAFF',   'Meal assistant', '01700-000002', true,  false, 'staff@juniv.edu'),
-  ('Rahima Begum',  'rahima.begum@juniv.edu',  'STAFF',   'Meal assistant', '01700-000003', true,  false, 'staff@juniv.edu'),
-  ('Jasim Uddin',   'jasim.uddin@juniv.edu',   'STAFF',   'Office assistant', '01700-000004', true, false, 'staff@juniv.edu'),
-  ('Selim Mia',     'selim.mia@juniv.edu',     'STAFF',   'Meal assistant', '01700-000005', false, false, 'staff@juniv.edu'),
+  ('Abdul Karim',   'abdul.karim@juniv.edu',   'STAFF',   'Meal assistant', '01819-736452', true,  false, 'staff@juniv.edu'),
+  ('Rahima Begum',  'rahima.begum@juniv.edu',  'STAFF',   'Meal assistant', '01927-584163', true,  false, 'staff@juniv.edu'),
+  ('Jasim Uddin',   'jasim.uddin@juniv.edu',   'STAFF',   'Office assistant', '01631-947285', true, false, 'staff@juniv.edu'),
+  ('Selim Mia',     'selim.mia@juniv.edu',     'STAFF',   'Meal assistant', '01318-625794', false, false, 'staff@juniv.edu'),
   ('Demo New Lecturer', 'new.lecturer@juniv.edu', 'TEACHER', 'Lecturer', NULL,            true,  true,  'teacher@juniv.edu')
 ) AS v(full_name, email, role, designation, phone, is_active, must_change, password_of)
 JOIN users u ON u.email = v.password_of;

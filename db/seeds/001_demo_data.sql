@@ -188,7 +188,7 @@ VALUES
    'lubna.pinky@juniv.edu', :teacher_password_hash,
    'TEACHER', 'Lecturer');
 
-UPDATE users SET phone = '01700-000001' WHERE email = 'staff@juniv.edu';
+UPDATE users SET phone = '01712-483921' WHERE email = 'staff@juniv.edu';
 
 -- ---------------------------------------------------------------------------
 -- Food locations.
