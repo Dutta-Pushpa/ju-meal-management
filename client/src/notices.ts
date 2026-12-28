@@ -1,4 +1,4 @@
-import { count, longDate, money } from './format';
+import { count, money } from './format';
 import type {
   BudgetRequest,
   BudgetSummary,
@@ -121,15 +121,12 @@ export function deliveryNotices({
   day,
   toCollect,
   toDeliver,
-  overdue,
 }: {
   role: Role;
   userId: number;
   day: DeliveryDay;
   toCollect: number;
   toDeliver: number;
-  /** Orders of the past weeks that nobody marked as delivered. */
-  overdue: { total: number; latest?: string };
 }): Notice[] {
   const notices: Notice[] = [];
   const open = toCollect + toDeliver;
@@ -151,15 +148,6 @@ export function deliveryNotices({
       detail: `${toCollect} to collect, ${toDeliver} to deliver.`,
       view: 'operations',
       badge: open,
-    });
-  }
-  if (overdue.total > 0) {
-    notices.push({
-      id: 'overdue',
-      tone: 'warning',
-      title: `${count(overdue.total, 'older order')} not marked as delivered`,
-      detail: overdue.latest ? `The latest is from ${longDate(overdue.latest)}.` : '',
-      view: 'operations',
     });
   }
   if (day.staff?.id === userId) {

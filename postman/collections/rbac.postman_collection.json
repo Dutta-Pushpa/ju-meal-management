@@ -480,9 +480,7 @@
               "listen": "test",
               "script": {
                 "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 200', () => pm.response.to.have.status(200));"
-                ]
+                "exec": ["pm.test('status is 200', () => pm.response.to.have.status(200));"]
               }
             }
           ],
@@ -559,9 +557,7 @@
               "listen": "test",
               "script": {
                 "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 200', () => pm.response.to.have.status(200));"
-                ]
+                "exec": ["pm.test('status is 200', () => pm.response.to.have.status(200));"]
               }
             }
           ],
@@ -608,9 +604,7 @@
               "listen": "test",
               "script": {
                 "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 200', () => pm.response.to.have.status(200));"
-                ]
+                "exec": ["pm.test('status is 200', () => pm.response.to.have.status(200));"]
               }
             }
           ],

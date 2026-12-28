@@ -727,7 +727,7 @@ VALUES
 -- 002_vendor_menus.sql adds.
 -- ---------------------------------------------------------------------------
 INSERT INTO food_locations (id, name, name_bn, description, is_active) VALUES
-  (9,  'Bottola',    'বোত্তলা',      'বটতলা',          true),
+  (9,  'Bottola',    'বটতলা',        'বটতলা',          true),
   (10, 'Dairy Gate', 'ডেইরি গেট',    NULL,             true),
   (11, 'Gerua',      'গেরুয়া',       NULL,             true),
   (12, 'Prantik',    'প্রান্তিক',     NULL,             true);

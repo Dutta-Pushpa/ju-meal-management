@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, apiWithMeta, DATA_CHANGED, dhakaClock, queryString, todayInDhaka } from './api';
-import { addDays } from './format';
+import { api, apiWithMeta, DATA_CHANGED, dhakaClock, todayInDhaka } from './api';
 import { Icon } from './icons';
 import { budgetNotices, deliveryNotices, teacherNotices, type Notice } from './notices';
 import type {
@@ -10,31 +9,10 @@ import type {
   MonthlyBudgetMeta,
   Order,
   Routine,
-  StaffOrder,
   User,
 } from './types';
 
 const REFRESH_MS = 2 * 60 * 1000;
-
-/** Orders of the last 30 days that are neither delivered nor cancelled. */
-export async function loadOverdue(token: string, today: string) {
-  const lists = await Promise.all(
-    ['CONFIRMED', 'COLLECTED'].map((status) =>
-      apiWithMeta<StaffOrder[], { total: number }>(
-        `/staff/orders${queryString({ from: addDays(today, -30), to: addDays(today, -1), status, pageSize: 1 })}`,
-        { token },
-      ),
-    ),
-  );
-  return {
-    total: lists.reduce((sum, list) => sum + list.meta.total, 0),
-    latest: lists
-      .flatMap((list) => list.data)
-      .map((order) => order.orderDate)
-      .sort()
-      .at(-1),
-  };
-}
 
 async function loadNotices(token: string, user: User): Promise<Notice[]> {
   const today = todayInDhaka();
@@ -55,10 +33,9 @@ async function loadNotices(token: string, user: User): Promise<Notice[]> {
     });
   }
   const admin = user.role === 'ADMIN';
-  const [grouped, routine, overdue, budgets, requests] = await Promise.all([
+  const [grouped, routine, budgets, requests] = await Promise.all([
     api<GroupedOrders>(`/staff/orders/grouped?date=${today}`, { token }),
     api<Routine>(`/delivery/routine?from=${today}&to=${today}`, { token }),
-    loadOverdue(token, today),
     admin
       ? apiWithMeta<unknown, MonthlyBudgetMeta>('/staff/budgets/monthly', { token })
       : undefined,
@@ -75,7 +52,6 @@ async function loadNotices(token: string, user: User): Promise<Notice[]> {
       day: routine.days[0],
       toCollect: grouped.progress.toCollect,
       toDeliver: grouped.progress.toDeliver,
-      overdue,
     }),
     ...(budgets && requests ? budgetNotices(budgets.meta, requests.meta.total) : []),
   ];
