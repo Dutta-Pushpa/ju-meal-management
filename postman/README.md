@@ -1,7 +1,9 @@
 # Postman tests
 
-Five collections test the API from the outside: 132 requests. They run
-in the Postman app and, unchanged, on the command line with Newman.
+The repository keeps the original five phase collections for CI and adds seven
+focused, named collections for running the requested concerns independently.
+All are Postman Collection v2.1 files and can be imported with the shared
+environment.
 
 | Collection                   | Run it alone with              | Covers                                                                     |
 | ---------------------------- | ------------------------------ | -------------------------------------------------------------------------- |
@@ -10,6 +12,21 @@ in the Postman app and, unchanged, on the command line with Newman.
 | `phase-5-menu-budget-orders` | `npm run test:api -- phase5`   | Menu, monthly budget, orders, cancelling, budget requests                  |
 | `phase-6-staff-operations`   | `npm run test:api -- phase6`   | Collecting and delivering, daily report, settings, users, delivery routine |
 | `security`                   | `npm run test:api -- security` | Security headers, CORS, injection, limit on sign-in attempts               |
+
+### Focused collections
+
+| Collection file | Covers |
+| --- | --- |
+| `authorization-authentication.postman_collection.json` | Registration, sign-in, temporary passwords, JWT acceptance/rejection, logout and session revocation |
+| `rbac.postman_collection.json` | ADMIN, STAFF and TEACHER allow/deny checks |
+| `crud-operations.postman_collection.json` | Food-location create, read, update and delete, including validation and authorization failures |
+| `rate-limiting.postman_collection.json` | Failed sign-in throttling and recovery for another valid user |
+| `cors.postman_collection.json` | Allowed and untrusted origins |
+| `security-headers-helmet.postman_collection.json` | Helmet CSP, referrer, content-type and framework-disclosure headers |
+| `load-testing.postman_collection.json` | Read-only hot-path load run with response-time assertion |
+
+The focused files are intentionally derived from the already-tested phase and
+security flows rather than introducing an unverified second implementation.
 
 ## Run in the Postman app
 
@@ -20,8 +37,8 @@ in the Postman app and, unchanged, on the command line with Newman.
    npm run test:api:serve
    ```
 
-2. In Postman choose **Import** and select the five files in
-   `postman/collections` and `postman/JU-Meal.local.postman_environment.json`.
+2. In Postman choose **Import** and select the collection file(s) you need from
+   `postman/collections` plus `postman/JU-Meal.local.postman_environment.json`.
 3. Choose the environment **JU Meal — local and CI** at the top right.
 4. Open a collection, choose **Run**, then **Run collection**. Keep the order of
    the requests.
@@ -43,6 +60,22 @@ Both exit with an error when a check fails. Reports are written to
 `newman-report/` as JSON and as JUnit XML. In GitHub Actions the job
 **API collection (Newman)** runs `npm run test:api` on every push and pull
 request.
+
+## Run the load collection
+
+1. Start the test API and import `load-testing.postman_collection.json` with the
+   shared environment.
+2. Run `00 Check the server` and `01 Authenticate once` once.
+3. In the Collection Runner, select only `02 Hot path — run this request
+   repeatedly > Read locations`, choose the iteration count and set
+   `maxResponseTimeMs` to the agreed service-level objective.
+4. Do not include the login request in the repeated run: login is deliberately
+   rate limited, and repeating it would measure the authentication guard rather
+   than the read endpoint.
+
+The collection does not claim a target requests-per-second value because Postman
+Runner throughput depends on the runner and network. Use a dedicated load tool
+for fixed concurrency or RPS requirements.
 
 ## Which database is used
 
@@ -101,7 +134,8 @@ left to the server tests in `server/tests`.
 
 Not covered here: HTTPS with a redirect, because the API serves plain HTTP; an
 expired token, which needs the server's secret and is tested in
-`server/tests/unit/token.test.ts`; and load testing with JMeter.
+`server/tests/unit/token.test.ts`; and destructive load testing. The named load
+collection is read-only and is intended for the Postman Collection Runner.
 
 ## The environment file
 
