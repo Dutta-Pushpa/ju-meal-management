@@ -1,0 +1,142 @@
+{
+  "info": {
+    "_postman_id": "4ed0405e-ba82-498a-8b20-8a8e09b85c01",
+    "name": "CORS",
+    "description": "Focused CORS suite verifying the configured origin receives permission while an untrusted origin does not.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Pre-condition of every request: each {{value}} it uses must exist. If not, it is not sent.",
+          "const parts = [pm.request.url.toString(), pm.request.body?.raw ?? '', ...pm.request.headers.map((h) => h.value)];",
+          "const missing = [...parts.join(' ').matchAll(/{{(\\w+)}}/g)].map((m) => m[1]).filter((name) => !pm.variables.get(name));",
+          "pm.test('pre: everything this request needs is ready', () => pm.expect(missing).to.eql([]));",
+          "if (missing.length > 0) pm.execution.skipRequest();"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Post-condition of every request: one answer format, no server error, no password hash.",
+          "if (pm.response.code !== 204) {",
+          "  pm.test('post: the answer has the documented format', () => {",
+          "    pm.expect(pm.response.code).to.be.below(500);",
+          "    pm.expect(pm.response.json()).to.have.property(pm.response.code < 400 ? 'data' : 'error');",
+          "    pm.expect(pm.response.text()).to.not.match(/password_?hash|\\$2[aby]\\$/i);",
+          "  });",
+          "}"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "00 Check the server",
+      "item": [
+        {
+          "name": "Health",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Start clean: forget what an earlier run stored, and give this run its own number.",
+                  "Object.keys(pm.environment.toObject()).filter((name) => /(Token|Id|tries|saved\\w+)$/.test(name)).forEach((name) => pm.environment.unset(name));",
+                  "pm.environment.set('runId', String(Date.now()));",
+                  "const month = new Date();",
+                  "month.setUTCMonth(month.getUTCMonth() + 2, 15);",
+                  "pm.environment.set('orderDate', month.toISOString().slice(0, 10));",
+                  "pm.environment.set('orderYear', String(month.getUTCFullYear()));",
+                  "pm.environment.set('orderMonth', String(month.getUTCMonth() + 1));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "const d = pm.response.json().data;",
+                  "const safe = d.environment === 'test' || pm.variables.get('allowNonTestServer') === 'true';",
+                  "pm.test('the API and its database are up', () => pm.expect([d.status, d.database]).to.eql(['ok', 'up']));",
+                  "pm.test('pre: this is a test server, safe to write to', () => pm.expect(safe, 'NODE_ENV is ' + d.environment).to.eql(true));",
+                  "if (d.status !== 'ok' || !safe) pm.execution.setNextRequest(null);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/health",
+            "description": "Stops the run unless the API is healthy and is a test server, because the collections write data."
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 Headers and CORS",
+      "item": [
+        {
+          "name": "CORS: the allowed address is accepted",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('it gets permission', () => pm.expect(pm.response.headers.get('Access-Control-Allow-Origin')).to.eql(pm.variables.get('allowedOrigin')));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{allowedOrigin}}"
+              }
+            ],
+            "url": "{{baseUrl}}/health"
+          }
+        },
+        {
+          "name": "CORS: any other address is not",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('it gets no permission', () => pm.expect(pm.response.headers.has('Access-Control-Allow-Origin')).to.eql(false));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "https://evil.example"
+              }
+            ],
+            "url": "{{baseUrl}}/health"
+          }
+        }
+      ]
+    }
+  ]
+}
