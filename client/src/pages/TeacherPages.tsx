@@ -689,50 +689,87 @@ export function TeacherMeals({ token, user }: { token: string; user: User }) {
         />
       ) : (
         <>
-          {recentOrders && recentOrders.length > 0 && (
-            <Card className="reorder-card">
-              <div className="card-heading reorder-intro">
-                <div>
-                  <h2>Order again</h2>
-                  <p>
-                    Add dishes and quantities from a recent order. We check today’s menu; review and
-                    edit everything before checkout.
-                  </p>
+          <div className={`meal-top-grid ${recentOrders?.length ? 'has-reorder' : 'cart-only'}`}>
+            {recentOrders && recentOrders.length > 0 && (
+              <Card className="reorder-card">
+                <div className="card-heading reorder-intro">
+                  <div>
+                    <h2>Order again</h2>
+                    <p>
+                      Add dishes and quantities from a recent order. We check today’s menu; review
+                      and edit everything before checkout.
+                    </p>
+                  </div>
                 </div>
-              </div>
-              <ul className="reorder-list">
-                {recentOrders.map((order) => (
-                  <li key={order.id}>
-                    <div className="reorder-details">
-                      <strong>
-                        {longDate(order.orderDate)} · Order #{order.id}
-                      </strong>
-                      <small>{order.foodLocations.map((place) => place.name).join(', ')}</small>
-                      <p>
-                        {order.items.map((item) => `${item.name} × ${item.quantity}`).join(', ')}
-                      </p>
-                    </div>
-                    <div className="reorder-action">
-                      <StatusPill status={order.status} forTeacher />
-                      <Button
-                        variant="secondary"
-                        disabled={reorderingId !== null}
-                        onClick={() => void orderAgain(order)}
-                      >
-                        {reorderingId === order.id ? 'Checking menu…' : 'Add to cart'}
-                      </Button>
-                    </div>
-                  </li>
+                <ul className="reorder-list">
+                  {recentOrders.map((order) => (
+                    <li key={order.id}>
+                      <div className="reorder-details">
+                        <strong>
+                          {longDate(order.orderDate)} · Order #{order.id}
+                        </strong>
+                        <small>{order.foodLocations.map((place) => place.name).join(', ')}</small>
+                        <p>
+                          {order.items.map((item) => `${item.name} × ${item.quantity}`).join(', ')}
+                        </p>
+                      </div>
+                      <div className="reorder-action">
+                        <StatusPill status={order.status} forTeacher />
+                        <Button
+                          variant="secondary"
+                          disabled={reorderingId !== null}
+                          onClick={() => void orderAgain(order)}
+                        >
+                          {reorderingId === order.id ? 'Checking menu…' : 'Add to cart'}
+                        </Button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </Card>
+            )}
+            <div ref={cartCard} className="cart-anchor" tabIndex={-1}>
+              <Card className="cart">
+                <div className="card-heading">
+                  <h2>Your cart{filled && ` (${dishes})`}</h2>
+                  {filled && (
+                    <Button variant="ghost" onClick={() => setCart(emptyCart())}>
+                      Empty
+                    </Button>
+                  )}
+                </div>
+                {!filled && (
+                  <p className="muted">
+                    Nothing chosen yet. Add dishes with the + button, from as many locations as you
+                    like.
+                  </p>
+                )}
+                {cart.parts.map((part) => (
+                  <CartPartView key={part.locationId} part={part} onChange={setCart} />
                 ))}
-              </ul>
-            </Card>
-          )}
+                {filled && <OtherDish cart={cart} onChange={setCart} />}
+                <div className="cart-foot">
+                  {filled && totals}
+                  <Button
+                    block
+                    disabled={!filled || closed || fits?.allowed === false}
+                    onClick={review}
+                  >
+                    Proceed to order
+                  </Button>
+                </div>
+                <small className="muted">
+                  The total is taken from your balance when you confirm. If a dish costs more or
+                  less in the end, staff correct it and the difference is settled with your balance.
+                </small>
+              </Card>
+            </div>
+          </div>
+
           <div
-            className={
-              filled && ready && !cartInView ? 'meal-layout has-floating-cart' : 'meal-layout'
-            }
+            className={filled && ready && !cartInView ? 'meal-menu has-floating-cart' : 'meal-menu'}
           >
-            <Card>
+            <Card className="meal-menu-card">
               <div className="places" role="group" aria-label="Food locations">
                 {locations.map((entry) => {
                   const inCart = dishCount(
@@ -789,83 +826,49 @@ export function TeacherMeals({ token, user }: { token: string; user: User }) {
               ) : visibleItems.length === 0 ? (
                 <Empty icon="search" title="No matching dishes" detail="Try another search." />
               ) : (
-                [...groups].map(([name, dishesInGroup], index) => (
-                  <section className="dish-group" id={`menu-category-${index}`} key={name}>
-                    <h3>{name}</h3>
-                    {dishesInGroup.map((item) => {
-                      const quantity = quantityOf(cart, location.id, item.id);
-                      return (
-                        <div className={quantity ? 'dish chosen' : 'dish'} key={item.id}>
-                          <div>
-                            <strong>{item.name}</strong>
-                            {item.description && <small>{item.description}</small>}
+                <div className="menu-category-grid">
+                  {[...groups].map(([name, dishesInGroup], index) => (
+                    <section className="dish-group" id={`menu-category-${index}`} key={name}>
+                      <h3>{name}</h3>
+                      {dishesInGroup.map((item) => {
+                        const quantity = quantityOf(cart, location.id, item.id);
+                        return (
+                          <div className={quantity ? 'dish chosen' : 'dish'} key={item.id}>
+                            <div>
+                              <strong>{item.name}</strong>
+                              {item.description && <small>{item.description}</small>}
+                            </div>
+                            <span className="dish-price">{money(item.price.amountMinor)}</span>
+                            {item.isAvailable ? (
+                              <QuantityStepper
+                                name={item.name}
+                                quantity={quantity}
+                                onChange={(next) =>
+                                  setCart((old) =>
+                                    setQuantity(
+                                      old,
+                                      location,
+                                      {
+                                        menuItemId: item.id,
+                                        name: item.name,
+                                        priceMinor: item.price.amountMinor,
+                                      },
+                                      next,
+                                    ),
+                                  )
+                                }
+                              />
+                            ) : (
+                              <small className="availability-note">Unavailable</small>
+                            )}
                           </div>
-                          <span className="dish-price">{money(item.price.amountMinor)}</span>
-                          {item.isAvailable ? (
-                            <QuantityStepper
-                              name={item.name}
-                              quantity={quantity}
-                              onChange={(next) =>
-                                setCart((old) =>
-                                  setQuantity(
-                                    old,
-                                    location,
-                                    {
-                                      menuItemId: item.id,
-                                      name: item.name,
-                                      priceMinor: item.price.amountMinor,
-                                    },
-                                    next,
-                                  ),
-                                )
-                              }
-                            />
-                          ) : (
-                            <small className="availability-note">Unavailable</small>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </section>
-                ))
+                        );
+                      })}
+                    </section>
+                  ))}
+                </div>
               )}
             </Card>
-            <div ref={cartCard} className="cart-anchor" tabIndex={-1}>
-              <Card className="cart">
-                <div className="card-heading">
-                  <h2>Your cart{filled && ` (${dishes})`}</h2>
-                  {filled && (
-                    <Button variant="ghost" onClick={() => setCart(emptyCart())}>
-                      Empty
-                    </Button>
-                  )}
-                </div>
-                {!filled && (
-                  <p className="muted">
-                    Nothing chosen yet. Add dishes with the + button, from as many locations as you
-                    like.
-                  </p>
-                )}
-                {cart.parts.map((part) => (
-                  <CartPartView key={part.locationId} part={part} onChange={setCart} />
-                ))}
-                {filled && <OtherDish cart={cart} onChange={setCart} />}
-                <div className="cart-foot">
-                  {filled && totals}
-                  <Button
-                    block
-                    disabled={!filled || closed || fits?.allowed === false}
-                    onClick={review}
-                  >
-                    Proceed to order
-                  </Button>
-                </div>
-                <small className="muted">
-                  The total is taken from your balance when you confirm. If a dish costs more or
-                  less in the end, staff correct it and the difference is settled with your balance.
-                </small>
-              </Card>
-            </div>
           </div>
         </>
       )}

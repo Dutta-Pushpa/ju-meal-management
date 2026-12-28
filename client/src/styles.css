@@ -1437,11 +1437,21 @@ dialog.modal {
 }
 
 /* ---------- Ordering a meal ---------- */
-.meal-layout {
+.meal-top-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 350px;
+  grid-template-columns: minmax(0, 1.15fr) minmax(320px, 0.85fr);
   gap: 20px;
   align-items: start;
+  margin-bottom: 20px;
+}
+.meal-top-grid.cart-only {
+  grid-template-columns: minmax(0, 1fr);
+}
+.meal-menu {
+  min-width: 0;
+}
+.meal-menu.has-floating-cart {
+  padding-bottom: 84px;
 }
 .reorder-intro {
   align-items: flex-start;
@@ -1505,8 +1515,11 @@ dialog.modal {
 .places small {
   font-weight: 400;
 }
-.dish-group + .dish-group {
-  margin-top: 26px;
+.menu-category-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 16px;
 }
 .dish-group h3 {
   padding-bottom: 8px;
@@ -1515,6 +1528,11 @@ dialog.modal {
   font-size: 18px;
 }
 .dish-group {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
   scroll-margin-top: 86px;
 }
 .category-nav {
@@ -1605,16 +1623,15 @@ dialog.modal {
   text-align: center;
 }
 .cart-anchor {
-  position: sticky;
-  top: 80px;
+  min-width: 0;
   scroll-margin-top: 80px;
 }
 .cart {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  max-height: max(380px, calc(100vh - 240px));
-  overflow-y: auto;
+  max-height: none;
+  overflow: visible;
 }
 .cart-line {
   display: grid;
@@ -1681,13 +1698,11 @@ dialog.modal {
 }
 /* The total and the button stay in sight however long the cart is. */
 .cart-foot {
-  position: sticky;
-  bottom: -22px;
+  position: static;
   z-index: 1;
   display: grid;
   gap: 12px;
   padding: 12px 0;
-  background: var(--surface);
 }
 .phone {
   display: block;
@@ -1697,9 +1712,25 @@ dialog.modal {
 a.phone {
   color: var(--link);
 }
-/* Where the cart is below the menu, a bar keeps it one tap away. */
+/* Keep the cart reachable after its top-row panel has scrolled out of view. */
 .cart-bar {
-  display: none;
+  position: fixed;
+  left: 50%;
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  z-index: 30;
+  transform: translateX(-50%);
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  width: min(560px, calc(100vw - 32px));
+  margin: 0;
+  padding: 14px 20px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--navy);
+  color: #fff;
+  font-weight: 600;
+  box-shadow: 0 6px 20px rgb(15 23 42 / 30%);
 }
 .cart-total-note {
   margin-top: 8px;
@@ -1840,40 +1871,11 @@ a.phone {
   display: none;
 }
 @media (max-width: 1160px) {
-  .meal-layout,
   .grid-wide-left {
     grid-template-columns: minmax(0, 1fr);
   }
   .card-first {
     order: -1;
-  }
-  .cart-anchor {
-    position: static;
-  }
-  .cart {
-    max-height: none;
-  }
-  .cart-bar {
-    position: fixed;
-    left: 50%;
-    bottom: calc(12px + env(safe-area-inset-bottom));
-    z-index: 30;
-    transform: translateX(-50%);
-    display: flex;
-    justify-content: space-between;
-    gap: 16px;
-    width: min(560px, calc(100vw - 32px));
-    margin: 0;
-    padding: 14px 20px;
-    border: 0;
-    border-radius: 12px;
-    background: var(--navy);
-    color: #fff;
-    font-weight: 600;
-    box-shadow: 0 6px 20px rgb(15 23 42 / 30%);
-  }
-  .meal-layout.has-floating-cart {
-    padding-bottom: 84px;
   }
   .request-form {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2010,6 +2012,10 @@ a.phone {
   }
   .reorder-action .button {
     flex: 1;
+  }
+  .meal-top-grid,
+  .menu-category-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
   .places {
     position: sticky;
