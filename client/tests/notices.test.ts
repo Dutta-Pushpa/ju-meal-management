@@ -67,8 +67,7 @@ void test('a decision is news for three days', () => {
 void test('open deliveries are counted, and a day without staff is a problem', () => {
   const day = (id?: number) =>
     ({ staff: id ? { id, fullName: 'S', isActive: true } : null, note: null }) as DeliveryDay;
-  const none = { total: 0 };
-  const base = { role: 'STAFF' as const, userId: 5, toCollect: 0, toDeliver: 0, overdue: none };
+  const base = { role: 'STAFF' as const, userId: 5, toCollect: 0, toDeliver: 0 };
   assert.deepEqual(deliveryNotices({ ...base, day: day() }), []);
   const open = deliveryNotices({ ...base, day: day(), toCollect: 2, toDeliver: 1 });
   assert.deepEqual(
@@ -79,10 +78,8 @@ void test('open deliveries are counted, and a day without staff is a problem', (
     ],
   );
   assert.deepEqual(
-    deliveryNotices({ ...base, day: day(5), overdue: { total: 1, latest: '2026-12-20' } }).map(
-      (n) => n.id,
-    ),
-    ['overdue', 'duty'],
+    deliveryNotices({ ...base, day: day(5) }).map((n) => n.id),
+    ['duty'],
   );
 });
 

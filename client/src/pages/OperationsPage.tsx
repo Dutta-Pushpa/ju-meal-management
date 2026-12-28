@@ -5,10 +5,8 @@ import { Donut, Ring } from '../charts';
 import { count, longDate, money } from '../format';
 import { useLoad } from '../hooks';
 import { Icon } from '../icons';
-import { loadOverdue } from '../NoticeBell';
 import type { GroupedOrders, LocationOrders, OrderStatus, Routine, User } from '../types';
 import {
-  Alert,
   Avatar,
   Button,
   Card,
@@ -114,7 +112,6 @@ export function OperationsPage({ token, user }: { token: string; user: User }) {
       />
       {error && <LoadError error={error} onRetry={() => void reload()} />}
       {actions.messages}
-      <Overdue token={token} today={today} onOpen={setDate} />
       {!data ? (
         loading && <Loading />
       ) : (
@@ -161,7 +158,7 @@ export function OperationsPage({ token, user }: { token: string; user: User }) {
                 <dd>{collectedItems}</dd>
                 <dt>Completed deliveries</dt>
                 <dd>{delivered}</dd>
-                <dt>Outstanding deliveries</dt>
+                <dt>Still to deliver</dt>
                 <dd>{toDeliver}</dd>
               </dl>
             </Card>
@@ -310,34 +307,6 @@ export function OperationsPage({ token, user }: { token: string; user: User }) {
         </PrintSheet>
       )}
     </>
-  );
-}
-
-/** Orders from the past weeks that nobody marked as delivered. */
-function Overdue({
-  token,
-  today,
-  onOpen,
-}: {
-  token: string;
-  today: string;
-  onOpen: (date: string) => void;
-}) {
-  const { data } = useLoad(() => loadOverdue(token, today), [token, today]);
-  if (!data?.latest) return null;
-  const latest = data.latest;
-  return (
-    <Alert
-      tone="warning"
-      action={
-        <Button variant="secondary" onClick={() => onOpen(latest)}>
-          Open {longDate(latest)}
-        </Button>
-      }
-    >
-      <strong>{count(data.total, 'order')}</strong> from the last 30 days not marked as delivered
-      yet.
-    </Alert>
   );
 }
 

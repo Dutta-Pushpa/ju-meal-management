@@ -15,15 +15,15 @@ environment.
 
 ### Focused collections
 
-| Collection file | Covers |
-| --- | --- |
+| Collection file                                        | Covers                                                                                              |
+| ------------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
 | `authorization-authentication.postman_collection.json` | Registration, sign-in, temporary passwords, JWT acceptance/rejection, logout and session revocation |
-| `rbac.postman_collection.json` | ADMIN, STAFF and TEACHER allow/deny checks |
-| `crud-operations.postman_collection.json` | Food-location create, read, update and delete, including validation and authorization failures |
-| `rate-limiting.postman_collection.json` | Failed sign-in throttling and recovery for another valid user |
-| `cors.postman_collection.json` | Allowed and untrusted origins |
-| `security-headers-helmet.postman_collection.json` | Helmet CSP, referrer, content-type and framework-disclosure headers |
-| `load-testing.postman_collection.json` | Read-only hot-path load run with response-time assertion |
+| `rbac.postman_collection.json`                         | ADMIN, STAFF and TEACHER allow/deny checks                                                          |
+| `crud-operations.postman_collection.json`              | Food-location create, read, update and delete, including validation and authorization failures      |
+| `rate-limiting.postman_collection.json`                | Failed sign-in throttling and recovery for another valid user                                       |
+| `cors.postman_collection.json`                         | Allowed and untrusted origins                                                                       |
+| `security-headers-helmet.postman_collection.json`      | Helmet CSP, referrer, content-type and framework-disclosure headers                                 |
+| `load-testing.postman_collection.json`                 | Read-only hot-path load run with response-time assertion                                            |
 
 The focused files are intentionally derived from the already-tested phase and
 security flows rather than introducing an unverified second implementation.
@@ -67,7 +67,7 @@ request.
    shared environment.
 2. Run `00 Check the server` and `01 Authenticate once` once.
 3. In the Collection Runner, select only `02 Hot path — run this request
-   repeatedly > Read locations`, choose the iteration count and set
+repeatedly > Read locations`, choose the iteration count and set
    `maxResponseTimeMs` to the agreed service-level objective.
 4. Do not include the login request in the repeated run: login is deliberately
    rate limited, and repeating it would measure the authentication guard rather

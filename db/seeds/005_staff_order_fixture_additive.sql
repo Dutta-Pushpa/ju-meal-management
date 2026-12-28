@@ -14,12 +14,12 @@
 
 CREATE TEMP TABLE fixture_staff_plan ON COMMIT DROP AS
 SELECT * FROM (VALUES
-  ('Nabila Hossain', 'nabila.hossain.staff@example.com', :staff_password_hash_1),
-  ('Farhan Kabir', 'farhan.kabir.staff@example.com', :staff_password_hash_2),
-  ('Sadia Rahman', 'sadia.rahman.staff@example.com', :staff_password_hash_3),
-  ('Imran Chowdhury', 'imran.chowdhury.staff@example.com', :staff_password_hash_4),
-  ('Rifat Sultana', 'rifat.sultana.staff@example.com', :staff_password_hash_5)
-) AS s(full_name, email, password_hash);
+  ('Nabila Hossain', 'nabila.hossain.staff@example.com', :staff_password_hash_1, '01715-392846'),
+  ('Farhan Kabir', 'farhan.kabir.staff@example.com', :staff_password_hash_2, '01826-741593'),
+  ('Sadia Rahman', 'sadia.rahman.staff@example.com', :staff_password_hash_3, '01914-863275'),
+  ('Imran Chowdhury', 'imran.chowdhury.staff@example.com', :staff_password_hash_4, '01642-519738'),
+  ('Rifat Sultana', 'rifat.sultana.staff@example.com', :staff_password_hash_5, '01309-684251')
+) AS s(full_name, email, password_hash, phone);
 
 CREATE TEMP TABLE fixture_teacher_plan ON COMMIT DROP AS
 SELECT * FROM (VALUES
@@ -118,7 +118,8 @@ BEGIN
 END $$;
 
 -- Create missing staff only. Existing matching accounts are not reactivated,
--- renamed, or assigned a new password on a repeat run.
+-- renamed, or assigned a new password on a repeat run. Their fixture phone
+-- number is kept in sync so the staff directory remains useful after a repeat.
 -- Record only the accounts created by this transaction, without passwords or
 -- hashes in audit metadata. Matching fixture accounts are reused on reruns.
 WITH inserted_staff AS (
@@ -126,7 +127,7 @@ WITH inserted_staff AS (
     (full_name, email, password_hash, role, designation, permissions, is_active,
      must_change_password, debt_allowance_minor, phone)
   SELECT p.full_name, p.email, p.password_hash, 'STAFF', NULL, '[]'::jsonb, true,
-         true, 0, NULL
+         true, 0, p.phone
   FROM fixture_staff_plan p
   WHERE NOT EXISTS (
     SELECT 1 FROM users u WHERE lower(u.email) = lower(p.email)
@@ -143,6 +144,13 @@ FROM inserted_staff u
 CROSS JOIN LATERAL (
   SELECT id FROM users WHERE role = 'ADMIN' AND is_active ORDER BY id LIMIT 1
 ) admin;
+
+UPDATE users u
+   SET phone = p.phone
+  FROM fixture_staff_plan p
+ WHERE lower(u.email) = lower(p.email)
+   AND u.role = 'STAFF'
+   AND u.phone IS DISTINCT FROM p.phone;
 
 CREATE TEMP TABLE fixture_staff_actors ON COMMIT DROP AS
 SELECT p.email, p.full_name, u.id AS staff_id,
