@@ -145,8 +145,7 @@ export default function App() {
     if (!token) return;
     api<User>('/auth/me', { token })
       .then((fresh) =>
-        setSession((current) => (current?.token === token ? { ...current, user: fresh } : current)),
-      )
+      setSession((current) => (current?.token === token ? { ...current, user: fresh } : current))      )
       .catch(() => undefined);
   }, [token]);
 
@@ -196,7 +195,7 @@ export default function App() {
         notice={globalNotice}
         onDismissNotice={() => setGlobalNotice('')}
         showPassword={showPassword}
-        onTogglePassword={() => setShowPassword((v) => !v)}
+        onTogglePassword={() => setShowPassword((v: any) => !v)}
       />
     );
   }
@@ -235,7 +234,7 @@ export default function App() {
       <a
         className="skip-link"
         href="#content"
-        onClick={(event) => {
+        onClick={(event: { preventDefault: () => void; }) => {
           event.preventDefault();
           document.getElementById('content')?.focus();
         }}
@@ -450,7 +449,7 @@ function AuthScreen({
           )}
           {error && <Alert>{error}</Alert>}
           {success && <Alert tone="success">{success}</Alert>}
-          <form className="form-stack" onSubmit={(e) => void submit(e)}>
+          <form className="form-stack" onSubmit={(e: any) => void submit(e)}>
             {mode === 'login' && (
               <div className="field">
                 <span className="field-label">Your role</span>
@@ -474,7 +473,7 @@ function AuthScreen({
                     required
                     maxLength={200}
                     value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
+                    onChange={(e: { target: { value: any; }; }) => setFullName(e.target.value)}
                   />
                 </Field>
                 <Field label="Admin key" hint="The department's key for administrator accounts.">
@@ -483,7 +482,7 @@ function AuthScreen({
                     autoComplete="off"
                     required
                     value={adminKey}
-                    onChange={(e) => setAdminKey(e.target.value)}
+                    onChange={(e: { target: { value: any; }; }) => setAdminKey(e.target.value)}
                   />
                 </Field>
               </>
@@ -494,7 +493,7 @@ function AuthScreen({
                 autoComplete="email"
                 required
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(e: { target: { value: any; }; }) => setEmail(e.target.value)}
                 placeholder="name@juniv.edu"
               />
             </Field>
@@ -510,7 +509,7 @@ function AuthScreen({
                   minLength={mode === 'register' ? 12 : 1}
                   maxLength={72}
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  onChange={(e: { target: { value: any; }; }) => setPassword(e.target.value)}
                 />
                 <Button type="button" variant="secondary" onClick={onTogglePassword}>
                   {showPassword ? 'Hide' : 'Show'}
@@ -526,7 +525,7 @@ function AuthScreen({
                   minLength={12}
                   maxLength={72}
                   value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  onChange={(e: { target: { value: any; }; }) => setConfirmPassword(e.target.value)}
                 />
               </Field>
             )}
